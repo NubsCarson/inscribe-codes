@@ -50,7 +50,7 @@ export function bytesToBase64(bytes) {
   return btoa(bin);
 }
 export const base64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-async function sha256Hex(bytes) {
+export async function sha256Hex(bytes) {
   const d = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }

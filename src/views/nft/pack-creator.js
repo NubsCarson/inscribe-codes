@@ -1,6 +1,5 @@
 import { getPackHost, packCreator } from "../../chain/packs.js";
-import { bytesToBase64 } from "../../chain/nft.js";
-import { sha256Hex } from "../../ui/hash.js";
+import { bytesToBase64, sha256Hex } from "../../chain/nft.js";
 import { esc, shortAddr } from "../../ui/fmt.js";
 import { collection as readCollection } from "../../services/nft-backend.js";
 import { frame } from "./launchpad.js";
