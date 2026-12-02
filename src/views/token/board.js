@@ -682,8 +682,9 @@ function wireModalEvents(root, modal) {
     readForm(modal);
     if (!st.name || !st.symbol) { st.error = "name and symbol are required"; return paintModal(root); }
     if (st.chain === "hood") {
-      if (st.buy && !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(st.buy)) { st.error = "enter a non-negative opening buy"; return paintModal(root); }
-      if (Number(st.buy) > 0 && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(st.minOut) || !(Number(st.minOut) > 0))) {
+      const isDec = (v) => /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(v);
+      if (st.buy && !isDec(st.buy)) { st.error = "enter a non-negative opening buy"; return paintModal(root); }
+      if (Number(st.buy) > 0 && (!isDec(st.minOut) || !(Number(st.minOut) > 0))) {
         st.error = "set a positive minimum number of coins to receive";
         return paintModal(root);
       }

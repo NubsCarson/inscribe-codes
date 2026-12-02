@@ -67,10 +67,10 @@ export const PONS_DESC_MAX = 256;
 export const stripUrls = (s) => String(s || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
 
 // Return the subset of candidate pairs currently approved on the Pons factory.
-export async function approvedPairs(provider, candidates = HOOD_PAIRS) {
+export async function approvedPairs(provider) {
   const factory = new Contract(FACTORY, ABI, provider);
-  const approvals = await Promise.all(candidates.map((p) => factory.approvedPairTokens(getAddress(p.mint))));
-  return candidates.filter((_, i) => approvals[i]);
+  const approvals = await Promise.all(HOOD_PAIRS.map((p) => factory.approvedPairTokens(getAddress(p.mint))));
+  return HOOD_PAIRS.filter((_, i) => approvals[i]);
 }
 
 // The factory rejects a disabled launchConfigId, so pick the lowest enabled one.
