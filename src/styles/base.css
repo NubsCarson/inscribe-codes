@@ -610,6 +610,8 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .t-NVDAx, .t-NVDA { --tc: #8fd400; }
 .t-BLK { --tc: #e9eee8; }
 .t-SPY { --tc: #6ea8ff; }
+.t-TSLA { --tc: #ff6b6b; }
+.t-AAPL { --tc: #d6dde6; }
 [class*="t-"].u, [class*="t-"].lab, [class*="t-"].mk-big, [class*="t-"].mk-trades, span[class^="t-"],
 .band-price[class*=" t-"], .act-amt[class*=" t-"], .nf-pricenum[class*=" t-"], .nf-priceunit[class*=" t-"] { color: var(--tc, #ffb347); }
 .act-amt { margin-left: 2px; }

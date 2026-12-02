@@ -37,18 +37,24 @@ const st = {
   text: "", staged: null, picked: null,
   ascii: { dataUrl: null, font: 8, spacing: -2, out: "" },
   srcSig: null, srcKind: null,
-  name: "", symbol: "", desc: "", buy: "", xlink: "",
+  name: "", symbol: "", desc: "", buy: "", minOut: "", xlink: "",
   // pair: the mint the coin trades against ("" = the chain's own currency).
   // offered: the stock tokens this visitor may see (empty where they are not
-  // offered); pairs: those of them pump accepts as a pair right now.
-  pair: "", offered: [], pairs: [], usd: {}, filter: "all",
+  // offered); pairs: those pump accepts; hoodPairs: those Pons approves.
+  pair: "", offered: [], pairs: [], hoodPairs: [], hoodPairsLoaded: false, usd: {}, filter: "all",
   checking: false, short: null, wouldFail: null, metaDone: null,
   result: null, error: null, progress: 0, stepLabel: "",
   coins: [], priced: {}, info: {},
 };
 const ch = () => CHAINS[st.chain];
+const activePairs = () => (st.chain === "solana" ? st.pairs : st.hoodPairs);
 // The stock token a coin trades against, or null for the chain's own currency.
-const pairOf = (c) => (st.chain === "solana" && c.pair && st.offered.find((u) => u.mint === c.pair)) || null;
+const pairOf = (c) => {
+  if (!c.pair || !st.offered.length) return null;
+  if (st.chain === "solana") return st.offered.find((u) => u.mint === c.pair) || null;
+  const key = String(c.pair).toLowerCase();
+  return st.hoodPairs.find((u) => u.mint.toLowerCase() === key) || null;
+};
 const picked = () => pairOf({ pair: st.pair });
 
 export async function mount(root) {
@@ -112,13 +118,15 @@ ${nav("token")}
 }
 
 // Stock pairs: what the backend offers this visitor, narrowed to what pump
-// accepts as a pair. Both are empty in a region where stocks are not offered,
-// and every stock control on this page is drawn from them.
+// accepts on Solana or what the Pons factory approves on Robinhood. Both are
+// empty in a region where stocks are not offered, and every stock control on
+// this page is drawn from them.
 async function loadPairs(root) {
   st.offered = await currencies();
   if (!st.offered.length || !root.isConnected) return;
   paintPairUi(root);
   if (st.coins.length) paintCards(root);
+  if (st.chain === "hood") loadHoodPairs(root);
   try {
     const { pumpQuoteMints } = await import("../../chain/launch/pumpfun.js");
     const accepted = await pumpQuoteMints(rpcConnect());
@@ -129,17 +137,40 @@ async function loadPairs(root) {
   if (st.open && st.phase === "form") paintModal(root);
 }
 
+async function loadHoodPairs(root) {
+  if (st.hoodPairsLoaded || !st.offered.length) return;
+  st.hoodPairsLoaded = true;
+  try {
+    const [{ readProvider }, { approvedPairs }] = await Promise.all([import("../../chain/evm.js"), import("../../chain/launch/pons.js")]);
+    st.hoodPairs = await approvedPairs(readProvider());
+  } catch (e) {
+    st.hoodPairsLoaded = false;
+    console.warn("[pairs] pons pair list is unavailable:", e.message);
+    return;
+  }
+  if (!root.isConnected || st.chain !== "hood") return;
+  paintPairUi(root);
+  if (st.coins.length) paintCards(root);
+  if (st.open && st.phase === "form") paintModal(root);
+}
+
 // The hero's stock line and the pair filter above the cards.
 function paintPairUi(root) {
-  const on = st.chain === "solana" && st.offered.length > 0;
+  const list = activePairs();
+  const on = st.offered.length > 0 && (st.chain === "solana" || list.length > 0);
   const line = root.querySelector("#tk_new"), filter = root.querySelector("#tk_filter");
-  line.hidden = !(on && st.pairs.length);
-  if (!line.hidden) line.innerHTML = `<b>NEW</b><span>Trade it against SOL, or against a tokenized stock.</span>${st.pairs.slice(0, 3).map((u) => tickerChip(u)).join("")}<span class="sm">${st.pairs.length > 3 ? "+ more, " : ""}with ${esc(st.pairs[0].issuer)}</span>`;
+  line.hidden = !(on && list.length);
+  if (!line.hidden) {
+    const via = list[0].issuer ? "with " + esc(list[0].issuer) : "on " + ch().venue;
+    line.innerHTML = `<b>NEW</b><span>Trade it against ${ch().base}, or against a tokenized stock.</span>${list.slice(0, 3).map((u) => tickerChip(u)).join("")}<span class="sm">${list.length > 3 ? "+ more, " : ""}${via}</span>`;
+  }
   filter.hidden = !on;
   if (!on) return;
-  const used = st.offered.filter((u) => st.coins.some((c) => c.pair === u.mint));
-  if (st.filter !== "all" && st.filter !== "stock" && st.filter !== "base" && !used.some((u) => u.mint === st.filter)) st.filter = "all";
-  filter.innerHTML = [["all", "Any pair"], ["stock", "Stock pairs"], ["base", "SOL"], ...used.map((u) => [u.mint, u.symbol + (u.name ? " · " + u.name : "")])]
+  const pool = st.chain === "solana" ? st.offered : st.hoodPairs;
+  const eq = (a, b) => a && b && (st.chain === "solana" ? a === b : a.toLowerCase() === b.toLowerCase());
+  const used = pool.filter((u) => st.coins.some((c) => eq(c.pair, u.mint)));
+  if (st.filter !== "all" && st.filter !== "stock" && st.filter !== "base" && !used.some((u) => eq(u.mint, st.filter))) st.filter = "all";
+  filter.innerHTML = [["all", "Any pair"], ["stock", "Stock pairs"], ["base", ch().base], ...used.map((u) => [u.mint, u.symbol + (u.name ? " · " + u.name : "")])]
     .map(([v, label]) => `<option value="${esc(v)}" ${st.filter === v ? "selected" : ""}>${esc(label)}</option>`).join("");
 }
 
@@ -159,9 +190,10 @@ function switchChain(root, chain) {
   st.chain = chain;
   st.open = false; st.picked = null; st.staged = null;
   st.sol.mine = null; st.hood.mine = null;
-  st.coins = []; st.priced = {}; st.pair = ""; st.filter = "all";
+  st.coins = []; st.priced = {}; st.pair = ""; st.buy = ""; st.minOut = ""; st.filter = "all";
   paintChainNav(root);
   paintPairUi(root);
+  if (chain === "hood") loadHoodPairs(root);
   paintWalletPill(root);
   root.querySelector("#tk_modal").innerHTML = "";
   root.querySelector("#tk_cards").innerHTML = skeleton(6, "tk");
@@ -225,7 +257,9 @@ async function loadCoins(root) {
   st.coins = coins;
   paintCards(root, true);
   paintPairUi(root);
-  for (const u of new Set(coins.map(pairOf))) if (u && !st.usd[u.mint]) usdPrice(u.mint).then((p) => { if (p) { st.usd[u.mint] = p; paintCards(root); } });
+  if (chain === "solana") {
+    for (const u of new Set(coins.map(pairOf))) if (u && !st.usd[u.mint]) usdPrice(u.mint).then((p) => { if (p) { st.usd[u.mint] = p; paintCards(root); } });
+  }
   if (!coins.length) return;
   const priced = await marketRows(CHAINS[chain].market, coins.map(c => c.mint));
   if (!current()) return;
@@ -238,7 +272,7 @@ function paintCards(root, pricingPending = false) {
   if (!el || !root.isConnected) return;
   root.querySelector("#tk_count").textContent = st.coins.length + " LAUNCHED · " + ch().label;
   if (!st.coins.length) { el.innerHTML = '<span class="sm">no launches yet on ' + ch().label.toLowerCase() + '. be the first.</span>'; return; }
-  const shown = st.filter === "all" ? st.coins : st.coins.filter((c) => { const u = pairOf(c); return st.filter === "stock" ? !!u : st.filter === "base" ? !u : !!u && u.mint === st.filter; });
+  const shown = st.filter === "all" ? st.coins : st.coins.filter((c) => { const u = pairOf(c); return st.filter === "stock" ? !!u : st.filter === "base" ? !u : !!u && u.mint.toLowerCase() === st.filter.toLowerCase(); });
   if (!shown.length) { el.innerHTML = '<span class="sm">no launches with this pair yet.</span>'; return; }
   const sorted = shown.slice().sort((a, b) => ((st.priced[b.mint] || {}).mcap || 0) - ((st.priced[a.mint] || {}).mcap || 0));
   el.innerHTML = sorted.map((c) => {
@@ -540,19 +574,21 @@ function progressHtml() {
 // The opening buy line of the fee table, the total, and the launch button's
 // label: the parts of the form that follow the symbol and the buy as typed.
 function feesHtml() {
-  const u = picked(), buy = Number(st.buy) || 0, unit = u ? u.symbol : "SOL";
-  const usd = u && st.usd[u.mint] && buy ? ` <span class="approx">≈ ${fmtUsd(buy * st.usd[u.mint])}</span>` : "";
-  const rows = st.chain === "solana"
+  const u = picked(), sol = st.chain === "solana", buy = Number(st.buy) || 0, unit = u ? u.symbol : ch().base;
+  const usd = sol && u && st.usd[u.mint] && buy ? ` <span class="approx">≈ ${fmtUsd(buy * st.usd[u.mint])}</span>` : "";
+  const hoodBuy = buy > 0 ? buy : 0;
+  const rows = sol
     ? [["IQ launch fee", IQ_FEE_SOL + " SOL"], ["opening buy", (buy || 0) + " " + esc(unit) + usd],
        ["total", u ? "~" + (IQ_FEE_SOL + NETWORK_SOL).toFixed(3) + " SOL + " + buy + " " + esc(unit) : "~" + (IQ_FEE_SOL + NETWORK_SOL + buy).toFixed(3) + " SOL"]]
-    : [["pons launch fee", "0.0005 ETH"], ["total", "~0.0015 ETH + gas"]];
+    : [["pons launch fee", "0.0005 ETH"], ["opening buy", hoodBuy + " " + esc(unit)],
+       ["total", u && hoodBuy ? "~0.0015 ETH + " + hoodBuy + " " + esc(unit) + " + gas" : "~" + (0.0015 + (u ? 0 : hoodBuy)).toFixed(4) + " ETH + gas"]];
   return rows.map(([k, v], i) => `<div class="kv" style="padding:6px 12px"><span${i === rows.length - 1 ? ' style="color:var(--ink)"' : ""}>${k}</span><span style="color:var(--acc)">${v}</span></div>`).join("");
 }
 const launchLabel = () => (st.wouldFail ? "Check again" : "Launch on " + ch().venue + (picked() ? " · $" + (st.symbol || "TOKEN") + " / " + picked().symbol : ""));
 const pairNote = () => (picked() ? "$" + esc(st.symbol || "TOKEN") + " is priced and traded in " + esc(picked().symbol) + ", on the curve and after it graduates. " : "") + "The pair can't be changed after launch.";
 
 function formHtml() {
-  const u = picked(), sol = st.chain === "solana";
+  const u = picked(), sol = st.chain === "solana", list = activePairs();
   const field = "width:100%;box-sizing:border-box;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:18px;padding:9px 10px";
   return `
     <div class="big" data-tty>Step 2 of 2: name it and launch</div>
@@ -567,20 +603,21 @@ function formHtml() {
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px">
         <span class="tk-box" id="tk_pairbase">$${esc(st.symbol || "TOKEN")}</span>
         <span class="big" style="color:var(--mut)">/</span>
-        ${sol && st.pairs.length
-          ? `<select class="csel" id="tk_prov" style="flex:0 1 230px"><option value="">Solana (SOL)</option><option value="stock" ${u ? "selected" : ""}>${esc(st.pairs[0].issuer)}</option></select>`
+        ${list.length
+          ? `<select class="csel" id="tk_prov" style="flex:0 1 230px"><option value="">${sol ? "Solana (SOL)" : "Robinhood (ETH)"}</option><option value="stock" ${u ? "selected" : ""}>${esc(list[0].issuer || "Stock tokens")}</option></select>`
           : `<span class="tk-box">${ch().base}</span>`}
-        ${u ? `<select class="csel" id="tk_pair" style="flex:0 1 230px">${st.pairs.map((x) => `<option value="${esc(x.mint)}" ${x.mint === u.mint ? "selected" : ""}>${esc(x.symbol + (x.name ? " · " + x.name : ""))}</option>`).join("")}</select>` : ""}
+        ${u ? `<select class="csel" id="tk_pair" style="flex:0 1 230px">${list.map((x) => `<option value="${esc(x.mint)}" ${x.mint.toLowerCase() === u.mint.toLowerCase() ? "selected" : ""}>${esc(x.symbol + (x.name ? " · " + x.name : ""))}</option>`).join("")}</select>` : ""}
       </div>
-      ${u ? `<div class="tk-strip">${tickerChip(u, "")}<span class="sm">${st.usd[u.mint] ? "1 " + esc(u.symbol) + " ≈ " + fmtUsd(st.usd[u.mint]) : ""}</span><span style="margin-left:auto;color:var(--ink2)">Stock pairs with ${esc(u.issuer)}</span></div>` : ""}
+      ${u ? `<div class="tk-strip">${tickerChip(u, "")}<span class="sm">${sol && st.usd[u.mint] ? "1 " + esc(u.symbol) + " ≈ " + fmtUsd(st.usd[u.mint]) : ""}</span><span style="margin-left:auto;color:var(--ink2)">${u.issuer ? "Stock pairs with " + esc(u.issuer) : "Approved stock pair on " + ch().venue}</span></div>` : ""}
       <div class="sm" id="tk_pairnote" style="margin-top:6px;line-height:1.6">${pairNote()}</div>
     </div>
     <div class="tk_row" style="display:flex;gap:10px;margin-top:12px">
-      ${sol ? `<div style="flex:0 0 250px"><div class="sm">Opening buy (${esc(u ? u.symbol : "SOL")})</div><input id="tk_buy" inputmode="decimal" value="${esc(st.buy)}" placeholder="0" style="${field}"></div>` : ""}
+      <div style="flex:0 0 250px"><div class="sm">Opening buy (${esc(u ? u.symbol : ch().base)})</div><input id="tk_buy" inputmode="decimal" value="${esc(st.buy)}" placeholder="0" style="${field}"></div>
       <div style="flex:1"><div class="sm">X link (optional)</div><input id="tk_x" value="${esc(st.xlink)}" placeholder="https://x.com/..." style="${field}"></div>
     </div>
-    ${u && !st.short ? `<div class="sm" style="margin-top:8px"><span class="lnk tk_get" style="color:var(--cta);text-decoration:underline;text-underline-offset:4px">Need ${esc(u.symbol)}? Get it with SOL &rarr;</span></div>` : ""}
-    ${u && st.short ? `<div class="tk-note"><div style="flex:1;min-width:0"><div style="color:var(--cta)">Not enough ${esc(u.symbol)}.</div><div class="sm" style="font-size:13px">You need ${st.short.need} ${esc(u.symbol)}, you have ${st.short.have} ${esc(u.symbol)}.</div></div><div class="btn tk_get" style="font-size:16px;padding:8px 14px">Get ${esc(u.symbol)} with SOL</div></div>` : ""}
+    ${!sol ? `<div id="tk_min_wrap" style="margin-top:10px"${Number(st.buy) > 0 ? "" : " hidden"}><div class="sm">Minimum coins to receive (<span id="tk_min_sym">$${esc(st.symbol || "TOKEN")}</span>)</div><input id="tk_min" inputmode="decimal" value="${esc(st.minOut)}" placeholder="e.g. 1000" style="${field}"><div class="sm" style="margin-top:4px">${u ? "Stock opening buys request an exact-amount approval for Pons before launch." : "Required when making an opening buy on Pons."}</div></div>` : ""}
+    ${sol && u && !st.short ? `<div class="sm" style="margin-top:8px"><span class="lnk tk_get" style="color:var(--cta);text-decoration:underline;text-underline-offset:4px">Need ${esc(u.symbol)}? Get it with SOL &rarr;</span></div>` : ""}
+    ${sol && u && st.short ? `<div class="tk-note"><div style="flex:1;min-width:0"><div style="color:var(--cta)">Not enough ${esc(u.symbol)}.</div><div class="sm" style="font-size:13px">You need ${st.short.need} ${esc(u.symbol)}, you have ${st.short.have} ${esc(u.symbol)}.</div></div><div class="btn tk_get" style="font-size:16px;padding:8px 14px">Get ${esc(u.symbol)} with SOL</div></div>` : ""}
     <div style="margin-top:12px;border:1px solid var(--line)" class="sm" id="tk_fees">${feesHtml()}</div>
     <div class="sm" style="margin-top:8px">${sol ? "Fees stream to token holders (holder-rewards coin). If the launch does not go through, the launch fee is not charged." : "Launched on Pons; the coin page links back to your on-chain original. If the launch does not go through, nothing is charged."}</div>
     ${u ? `<div class="sm" style="margin-top:8px;border-top:1px dotted var(--line);padding-top:8px;line-height:1.6"><div>Not issued or custodied by inscribe.codes.</div><div>Eligibility follows the issuer's terms.</div></div>` : ""}
@@ -599,7 +636,7 @@ function doneHtml() {
     <div style="text-align:center;padding:16px 0 4px">
       <div class="hero" style="font-size:48px" data-tty>Launched.</div>
       <div class="big" style="margin-top:12px">$${esc(st.symbol)} · ${esc(st.name)}</div>
-      <div style="margin-top:8px;font:400 16px 'Jersey 15',monospace;color:var(--ink2)">Live on ${ch().venue} as $${esc(st.symbol)} / ${picked() ? `<span class="t-${esc(picked().symbol)}" style="color:var(--tc,#ffb347)">${esc(picked().symbol)}</span> · with ${esc(picked().issuer)}` : `<span style="color:var(--ink)">${ch().base}</span>`}</div>
+      <div style="margin-top:8px;font:400 16px 'Jersey 15',monospace;color:var(--ink2)">Live on ${ch().venue} as $${esc(st.symbol)} / ${picked() ? `<span class="t-${esc(picked().symbol)}" style="color:var(--tc,#ffb347)">${esc(picked().symbol)}</span>${picked().issuer ? " · with " + esc(picked().issuer) : ""}` : `<span style="color:var(--ink)">${ch().base}</span>`}</div>
       <div class="sm" style="margin-top:8px">mint: ${esc(r.mint)}<br>a kind=token row was inscribed, so it shows in Markets and on the iqlabs.dev board</div>
     </div>
     <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px" class="sm">
@@ -641,7 +678,18 @@ function wireModalEvents(root, modal) {
   const go = modal.querySelector("#tk_go");
   if (go) go.onclick = () => (walletAddr() ? startInscribe(root) : st.connectWallet().catch((e) => alert(e.message)));
   const launch = modal.querySelector("#tk_launch");
-  if (launch) launch.onclick = () => { readForm(modal); if (!st.name || !st.symbol) { st.error = "name and symbol are required"; return paintModal(root); } startLaunch(root); };
+  if (launch) launch.onclick = () => {
+    readForm(modal);
+    if (!st.name || !st.symbol) { st.error = "name and symbol are required"; return paintModal(root); }
+    if (st.chain === "hood") {
+      if (st.buy && !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(st.buy)) { st.error = "enter a non-negative opening buy"; return paintModal(root); }
+      if (Number(st.buy) > 0 && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(st.minOut) || !(Number(st.minOut) > 0))) {
+        st.error = "set a positive minimum number of coins to receive";
+        return paintModal(root);
+      }
+    }
+    startLaunch(root);
+  };
   const back = modal.querySelector("#tk_back");
   if (back) back.onclick = () => { readForm(modal); st.phase = "menu"; paintModal(root); };
   // The symbol and the opening buy show up in the pair line, the fee table and
@@ -653,17 +701,21 @@ function wireModalEvents(root, modal) {
       modal.querySelector("#tk_pairbase").textContent = "$" + (st.symbol || "TOKEN");
       modal.querySelector("#tk_pairnote").innerHTML = pairNote();
       modal.querySelector("#tk_fees").innerHTML = feesHtml();
+      const minWrap = modal.querySelector("#tk_min_wrap");
+      if (minWrap) minWrap.hidden = !(Number(st.buy) > 0);
+      const minSym = modal.querySelector("#tk_min_sym");
+      if (minSym) minSym.textContent = "$" + (st.symbol || "TOKEN");
       if (launch) launch.textContent = launchLabel();
     };
   }
   const setPair = (mint) => {
     readForm(modal);
-    st.pair = mint; st.buy = ""; st.short = null;
-    if (mint && !st.usd[mint]) usdPrice(mint).then((p) => { if (p) { st.usd[mint] = p; if (st.pair === mint && st.phase === "form") paintModal(root); } });
+    st.pair = mint; st.buy = ""; st.minOut = ""; st.short = null;
+    if (st.chain === "solana" && mint && !st.usd[mint]) usdPrice(mint).then((p) => { if (p) { st.usd[mint] = p; if (st.pair === mint && st.phase === "form") paintModal(root); } });
     paintModal(root);
   };
   const prov = modal.querySelector("#tk_prov");
-  if (prov) prov.onchange = () => setPair(prov.value ? st.pairs[0].mint : "");
+  if (prov) prov.onchange = () => setPair(prov.value ? activePairs()[0].mint : "");
   const pair = modal.querySelector("#tk_pair");
   if (pair) pair.onchange = () => setPair(pair.value);
   for (const get of modal.querySelectorAll(".tk_get")) get.onclick = () => { readForm(modal); getPairToken(root); };
@@ -686,6 +738,7 @@ function readForm(modal) {
   st.symbol = ((modal.querySelector("#tk_sym") || {}).value || "").toUpperCase().trim();
   const d = modal.querySelector("#tk_desc"); if (d) st.desc = d.value;
   st.buy = ((modal.querySelector("#tk_buy") || {}).value || "").trim();
+  const min = modal.querySelector("#tk_min"); if (min) st.minOut = min.value.trim();
   st.xlink = ((modal.querySelector("#tk_x") || {}).value || "").trim();
   st.error = null; st.wouldFail = null;
 }
@@ -935,13 +988,14 @@ async function launchHood(root) {
   const out = await launchOnPons({
     signer: evmSigner(), name: st.name, symbol: st.symbol, logo, description,
     socials: { twitter: st.xlink, website: viewLink },
+    pair: st.pair, buy: st.buy || "0", minTokensOut: st.minOut || "0",
     onStep: (label) => liveProgress(root, Math.min(85, st.progress + 20), label),
   });
   st.result = { mint: out.token, sig: out.txHash };
 
   liveProgress(root, 92, "recording the launch on the feed");
   try {
-    const body = JSON.stringify({ mint: out.token, name: st.name, symbol: st.symbol, src: st.srcSig });
+    const body = JSON.stringify({ mint: out.token, name: st.name, symbol: st.symbol, src: st.srcSig, ...(st.pair ? { pair: st.pair } : {}) });
     const { sig } = await inscribeEvmBoard({ kind: "token", body, who });
     void notifyEvm(sig, { kind: "token", body, who });
   } catch (e) { console.warn("[launch] registry row failed, the coin is live anyway:", e.message); }
