@@ -2,7 +2,7 @@
 // keypair signer (reusing @solana/web3.js VersionedTransaction.prototype.sign),
 // exact SOL decimal parser, and mint-signature preservation guard.
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
-import { decodeBase58, encodeBase58 } from "../wallets.js";
+import { decodeBase58, encodeBase58, toUint8Array } from "../wallets.js";
 
 export const TXV1_VERSION_PREFIX = 0x81;
 export const TXV1_MAX_BYTES = 4096;
@@ -27,10 +27,7 @@ export const DEFAULT_CONFIG_MASK =
   CONFIG_COMPUTE_UNIT_LIMIT_MASK | CONFIG_LOADED_ACCOUNTS_DATA_SIZE_LIMIT_MASK;
 
 const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
-const MIN_HEAP_SIZE = 32 * 1024;
-const MAX_HEAP_SIZE = 256 * 1024;
 const MAX_U32 = 0xffffffff;
-const MAX_U64 = 0xffffffffffffffffn;
 const SOL_DECIMALS = 9;
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 
@@ -47,15 +44,7 @@ function toPublicKey(value) {
   return value instanceof PublicKey ? value : new PublicKey(value);
 }
 
-function toBytes(value) {
-  if (value instanceof Uint8Array) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  return new Uint8Array(value || 0);
-}
+const asBytes = (value) => (ArrayBuffer.isView(value) ? toUint8Array(value) : new Uint8Array(value || 0));
 
 export function bytesEqual(a, b) {
   if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.length !== b.length) return false;
@@ -107,20 +96,9 @@ export function parseSolToLamports(input) {
   return whole * LAMPORTS_PER_SOL + frac;
 }
 
-function encodeConfig({ priorityFeeLamports, computeUnitLimit, loadedAccountsDataSizeLimit, heapSize }) {
+function encodeConfig({ computeUnitLimit, loadedAccountsDataSizeLimit }) {
   let mask = 0;
   const parts = [];
-
-  if (priorityFeeLamports !== undefined) {
-    const val = typeof priorityFeeLamports === "bigint" ? priorityFeeLamports : BigInt(priorityFeeLamports);
-    if (val < 0n || val > MAX_U64) {
-      throw new RangeError("priorityFeeLamports out of u64 range.");
-    }
-    mask |= CONFIG_PRIORITY_FEE_MASK;
-    const buf = new Uint8Array(8);
-    new DataView(buf.buffer).setBigUint64(0, val, true);
-    parts.push(buf);
-  }
 
   if (computeUnitLimit !== undefined) {
     if (!Number.isInteger(computeUnitLimit) || computeUnitLimit < 0 || computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT) {
@@ -142,16 +120,6 @@ function encodeConfig({ priorityFeeLamports, computeUnitLimit, loadedAccountsDat
     parts.push(buf);
   }
 
-  if (heapSize !== undefined) {
-    if (!Number.isInteger(heapSize) || heapSize < MIN_HEAP_SIZE || heapSize > MAX_HEAP_SIZE || heapSize % 1024 !== 0) {
-      throw new RangeError("heapSize out of range.");
-    }
-    mask |= CONFIG_HEAP_SIZE_MASK;
-    const buf = new Uint8Array(4);
-    new DataView(buf.buffer).setUint32(0, heapSize, true);
-    parts.push(buf);
-  }
-
   const totalLen = parts.reduce((sum, p) => sum + p.length, 0);
   const bytes = new Uint8Array(totalLen);
   let offset = 0;
@@ -168,8 +136,6 @@ export function compileTxV1Message({
   instructions,
   computeUnitLimit = DEFAULT_COMPUTE_UNIT_LIMIT,
   loadedAccountsDataSizeLimit = DEFAULT_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
-  priorityFeeLamports,
-  heapSize,
 }) {
   if (!payerKey) throw new Error("payerKey is required.");
   if (typeof recentBlockhash !== "string" || !recentBlockhash) {
@@ -207,7 +173,7 @@ export function compileTxV1Message({
     if (keys.length > 255) {
       throw new Error("Instruction " + idx + " exceeds 255 accounts.");
     }
-    const data = toBytes(ix.data);
+    const data = asBytes(ix.data);
     if (data.length > 0xffff) {
       throw new Error("Instruction " + idx + " data exceeds 65,535 bytes.");
     }
@@ -280,10 +246,8 @@ export function compileTxV1Message({
   }
 
   const { mask: configMask, bytes: configBytes } = encodeConfig({
-    priorityFeeLamports,
     computeUnitLimit,
     loadedAccountsDataSizeLimit,
-    heapSize,
   });
 
   const payloadTotalBytes = normalizedIxs.reduce((sum, ix) => sum + ix.keys.length + ix.data.length, 0);
@@ -361,7 +325,7 @@ export function compileTxV1Message({
 }
 
 export function encodeTxV1(messageBytes, signatures) {
-  const msg = toBytes(messageBytes);
+  const msg = asBytes(messageBytes);
   if (msg.length < 42 || msg[0] !== TXV1_VERSION_PREFIX) {
     throw new Error("Invalid Solana v1 message bytes.");
   }
@@ -380,7 +344,7 @@ export function encodeTxV1(messageBytes, signatures) {
   out.set(msg, 0);
   let offset = msg.length;
   for (let i = 0; i < signatures.length; i++) {
-    const sig = toBytes(signatures[i]);
+    const sig = asBytes(signatures[i]);
     if (sig.length !== SIGNATURE_BYTES) {
       throw new Error("Signature " + i + " must be 64 bytes.");
     }
@@ -391,7 +355,7 @@ export function encodeTxV1(messageBytes, signatures) {
 }
 
 export function decodeTxV1(txBytes) {
-  const bytes = toBytes(txBytes);
+  const bytes = asBytes(txBytes);
   if (bytes.length < 42 || bytes.length > TXV1_MAX_BYTES) {
     throw new Error("Solana v1 transaction byte length out of range (" + bytes.length + ").");
   }
@@ -571,7 +535,7 @@ export function verifyAndPreserveTxV1Signatures({
     throw new Error("Wallet did not return raw Solana v1 transaction bytes.");
   }
   const decoded = decodeTxV1(signedBytes);
-  const expectedMsg = toBytes(expectedMessageBytes);
+  const expectedMsg = asBytes(expectedMessageBytes);
   if (!bytesEqual(decoded.messageBytes, expectedMsg)) {
     throw new Error("Wallet modified the transaction message before signing.");
   }
@@ -591,7 +555,7 @@ export function verifyAndPreserveTxV1Signatures({
     throw new Error("Mint signer slot not found in signed Solana v1 transaction.");
   }
 
-  const mintSig = toBytes(expectedMintSignature);
+  const mintSig = asBytes(expectedMintSignature);
   if (mintSig.length !== SIGNATURE_BYTES || isAllZero(mintSig)) {
     throw new Error("Expected mint signature is missing or invalid.");
   }

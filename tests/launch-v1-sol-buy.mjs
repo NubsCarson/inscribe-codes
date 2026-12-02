@@ -31,7 +31,6 @@ import {
   IQ_LAUNCH_FEE_LAMPORTS,
   launchOnPump,
   preparePump,
-  walletSupportsSolOpeningBuy,
 } from "../src/chain/launch/pumpfun.js";
 
 const IQ_URI_126 = "https://gateway.iqlabs.dev/token-meta/" + "3".repeat(88);
@@ -278,24 +277,24 @@ test("Strict v1 version advertisement checks require === 1 and differentiate fea
   const v1Both = stdAdapter(makeStandardWallet({ signVersions: ["legacy", 0, 1], sendVersions: new Set([0, 1]) }));
   assert.equal(supportsTransactionVersion(v1Both, 1, "signTransaction"), true);
   assert.equal(supportsTransactionVersion(v1Both, 1, "signAndSendTransaction"), true);
-  assert.equal(walletSupportsSolOpeningBuy(v1Both), true);
+  assert.equal(supportsTransactionVersion(v1Both, 1), true);
 
   const v1SignOnly = stdAdapter(makeStandardWallet({ signVersions: [0, 1], sendVersions: ["legacy", 0] }));
   assert.equal(supportsTransactionVersion(v1SignOnly, 1, "signTransaction"), true);
   assert.equal(supportsTransactionVersion(v1SignOnly, 1, "signAndSendTransaction"), false);
-  assert.equal(walletSupportsSolOpeningBuy(v1SignOnly), true);
+  assert.equal(supportsTransactionVersion(v1SignOnly, 1), true);
 
   const v1SendOnly = stdAdapter(makeStandardWallet({ signVersions: ["legacy", 0], sendVersions: [1] }));
   assert.equal(supportsTransactionVersion(v1SendOnly, 1, "signTransaction"), false);
   assert.equal(supportsTransactionVersion(v1SendOnly, 1, "signAndSendTransaction"), true);
-  assert.equal(walletSupportsSolOpeningBuy(v1SendOnly), true);
+  assert.equal(supportsTransactionVersion(v1SendOnly, 1), true);
 
   const v0Only = stdAdapter(makeStandardWallet({ signVersions: ["legacy", 0], sendVersions: ["legacy", 0] }));
-  assert.equal(walletSupportsSolOpeningBuy(v0Only), false);
+  assert.equal(supportsTransactionVersion(v0Only, 1), false);
 
   // String "1" or boolean true must NOT satisfy strict === 1.
   const looseVersions = stdAdapter(makeStandardWallet({ signVersions: ["1", true], sendVersions: ["1"] }));
-  assert.equal(walletSupportsSolOpeningBuy(looseVersions), false);
+  assert.equal(supportsTransactionVersion(looseVersions, 1), false);
 
   const legacyInjected = injectedAdapter({
     publicKey: Keypair.generate().publicKey,
@@ -303,7 +302,7 @@ test("Strict v1 version advertisement checks require === 1 and differentiate fea
     signTransaction: async (tx) => tx,
     signAndSendTransaction: async () => ({ signature: "1".repeat(64) }),
   }, "Legacy");
-  assert.equal(walletSupportsSolOpeningBuy(legacyInjected), false);
+  assert.equal(supportsTransactionVersion(legacyInjected, 1), false);
 
   const v1Injected = injectedAdapter({
     publicKey: Keypair.generate().publicKey,
@@ -311,7 +310,7 @@ test("Strict v1 version advertisement checks require === 1 and differentiate fea
     connect: async () => {},
     signTransaction: async (tx) => tx,
   }, "V1Injected");
-  assert.equal(walletSupportsSolOpeningBuy(v1Injected), true);
+  assert.equal(supportsTransactionVersion(v1Injected, 1), true);
 });
 
 test("txv1 parseSolToLamports avoids float drift and rejects invalid, negative, scientific, and >9-decimal inputs", () => {

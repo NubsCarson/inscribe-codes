@@ -23,13 +23,6 @@ export const IQ_LAUNCH_FEE_LAMPORTS = 69_000_000;
 const SOL = new PublicKey(SOL_MINT);
 const PACKET_BYTES = 1232;
 
-export function walletSupportsSolOpeningBuy(wallet) {
-  return Boolean(
-    supportsTransactionVersion(wallet, 1, "signTransaction") ||
-    supportsTransactionVersion(wallet, 1, "signAndSendTransaction")
-  );
-}
-
 export async function preparePump(connection, pair) {
   const online = new OnlinePumpSdk(connection);
   const quoteMint = pair ? new PublicKey(pair) : SOL;
@@ -136,15 +129,13 @@ export async function launchOnPump({
   uri,
   terms,
   initialBuy,
-  options,
   draft = {},
   onStep = () => {},
 }) {
   if (!wallet || !wallet.publicKey) {
     throw new Error("Connect a Solana wallet before launching.");
   }
-  const rawInitialBuy = initialBuy !== undefined ? initialBuy : options?.initialBuy;
-  const buyLamports = parseSolToLamports(rawInitialBuy);
+  const buyLamports = parseSolToLamports(initialBuy);
   const quoteMint = terms?.quoteMint ? new PublicKey(terms.quoteMint) : SOL;
   const isSolPair = quoteMint.equals(SOL);
 

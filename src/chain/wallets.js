@@ -12,11 +12,8 @@ for (let i = 0; i < BASE58_ALPHABET.length; i++) {
   BASE58_MAP[BASE58_ALPHABET.charCodeAt(i)] = i;
 }
 
-function toUint8Array(input, label = "bytes") {
-  if (input instanceof Uint8Array) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  }
-  if (ArrayBuffer.isView(input)) {
+export function toUint8Array(input, label = "bytes") {
+  if (input instanceof Uint8Array || ArrayBuffer.isView(input)) {
     return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   }
   throw new TypeError("Expected Uint8Array for " + label + ".");
@@ -237,12 +234,12 @@ export function stdAdapter(w, opts = {}) {
       const [out] = await f.signMessage({ account: adapter.account, message });
       return out.signature;
     },
-    async signTransaction(tx, callOpts) {
+    async signTransaction(tx) {
       const f = feat["solana:signTransaction"];
       if (!f || typeof f.signTransaction !== "function") {
         throw new Error(w.name + " cannot sign transactions");
       }
-      const chain = verifyAccountAndChain(adapter.account, adapter.publicKey, w, (callOpts && callOpts.chain) || defaultChain);
+      const chain = verifyAccountAndChain(adapter.account, adapter.publicKey, w, defaultChain);
       if (tx instanceof Uint8Array) {
         if (isTxV1Bytes(tx) && !adapter.supportsSignTransactionVersion(1)) {
           throw new Error(w.name + " does not advertise Solana v1 transaction support.");
@@ -265,12 +262,12 @@ export function stdAdapter(w, opts = {}) {
       }
       return versioned ? VersionedTransaction.deserialize(signedBytes) : Transaction.from(signedBytes);
     },
-    async signAndSendTransaction(tx, callOpts) {
+    async signAndSendTransaction(tx) {
       const f = feat["solana:signAndSendTransaction"];
       if (!f || typeof f.signAndSendTransaction !== "function") {
         throw new Error(w.name + " cannot send transactions directly");
       }
-      const chain = verifyAccountAndChain(adapter.account, adapter.publicKey, w, (callOpts && callOpts.chain) || defaultChain);
+      const chain = verifyAccountAndChain(adapter.account, adapter.publicKey, w, defaultChain);
       let bytes;
       if (tx instanceof Uint8Array) {
         if (isTxV1Bytes(tx) && !adapter.supportsSignAndSendTransactionVersion(1)) {
@@ -425,14 +422,8 @@ export function createWalletStore({ win = null, storage = null, chain = DEFAULT_
   };
 }
 
-const defaultStore = createWalletStore({
+export const { wallets, connect, restore, current, disconnect } = createWalletStore({
   win: typeof window !== "undefined" ? window : null,
   storage: typeof localStorage !== "undefined" ? localStorage : null,
   chain: DEFAULT_CHAIN,
 });
-
-export function wallets() { return defaultStore.wallets(); }
-export function connect(id) { return defaultStore.connect(id); }
-export function restore() { return defaultStore.restore(); }
-export function current() { return defaultStore.current(); }
-export function disconnect() { return defaultStore.disconnect(); }

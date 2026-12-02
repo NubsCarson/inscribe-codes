@@ -145,13 +145,6 @@ async function wireWallet(root) {
 }
 
 const walletAddr = () => (st.chain === "solana" ? (st.sol.wallet ? st.sol.wallet.publicKey.toBase58() : null) : st.hood.address);
-const solWalletSupportsV1 = () =>
-  Boolean(
-    st.sol.wallet && (
-      supportsTransactionVersion(st.sol.wallet, 1, "signTransaction") ||
-      supportsTransactionVersion(st.sol.wallet, 1, "signAndSendTransaction")
-    )
-  );
 
 const paintWalletPill = (root) => paintNavWallet(root.querySelector("#nav_wallet"), walletAddr(), st.connectWallet, st.disconnectWallet);
 
@@ -500,7 +493,7 @@ function formHtml() {
   const solana = st.chain === "solana";
   const options = st.launchOptions || {};
   const unit = solana ? "SOL" : "ETH";
-  const canSolBuy = solana && solWalletSupportsV1();
+  const canSolBuy = solana && supportsTransactionVersion(st.sol.wallet, 1);
   const isSolPair = !options.pair;
   const showSolBuy = canSolBuy && isSolPair;
   const solBuyNote = !canSolBuy
@@ -603,7 +596,7 @@ function wireModalEvents(root, modal) {
     const updateBuy = () => {
       if (!buy) return;
       if (st.chain === "solana") {
-        const canSolBuy = solWalletSupportsV1();
+        const canSolBuy = supportsTransactionVersion(st.sol.wallet, 1);
         const isSolPair = !pair.value;
         const showSolBuy = canSolBuy && isSolPair;
         buy.disabled = !showSolBuy;
@@ -715,7 +708,7 @@ function readForm(root, form, validate = true) {
       if (lamports > 0n) {
         if (options.pair) {
           st.error = "Opening buys on Solana are only available for the SOL pair.";
-        } else if (!solWalletSupportsV1()) {
+        } else if (!supportsTransactionVersion(st.sol.wallet, 1)) {
           st.error = "Your connected wallet does not advertise Solana v1 transaction support for an opening buy.";
         } else {
           st.error = null;
@@ -880,13 +873,13 @@ async function startLaunch(root) {
 async function launchSolana(root) {
   const connection = rpcConnect();
   const options = st.launchOptions || {};
-  const { launchOnPump, preparePump, walletSupportsSolOpeningBuy } = await import("../../chain/launch/pumpfun.js");
+  const { launchOnPump, preparePump } = await import("../../chain/launch/pumpfun.js");
   const buyLamports = parseSolToLamports(options.initialBuy);
   if (buyLamports > 0n) {
     if (options.pair) {
       throw new Error("Opening buys on Solana are only available for the SOL pair.");
     }
-    if (!walletSupportsSolOpeningBuy(st.sol.wallet)) {
+    if (!supportsTransactionVersion(st.sol.wallet, 1)) {
       throw new Error("Your connected wallet does not advertise Solana v1 transaction support, which is required for a SOL opening buy.");
     }
   }
