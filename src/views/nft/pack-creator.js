@@ -55,7 +55,7 @@ export function render(root, query) {
   const area = frame(root, `
     <link rel="stylesheet" href="./src/styles/packs.css">
     <section class="win pk-shell pk-create" aria-label="Set up trait packs">
-      <div class="wh"><span>pack setup.exe</span><a class="wh-right wh-x" href="${packUrl()}">← Trait packs</a></div>
+      <div class="wh"><span>pack setup.exe</span><a class="wh-right wh-x" href="?view=nft">← Collections</a></div>
       <div class="pk-body"><p class="cm" role="status">Checking pack setup…</p></div>
     </section>
   `);
@@ -112,7 +112,7 @@ function mount(panel, client, gateway, query, signal) {
         </div>
         <div class="pk-actions"><button type="button" class="btn2" data-creator="refund" hidden>Return unused funding</button></div>
         <div class="pk-actions" data-creator="result" hidden>
-          <a class="btn2" data-creator="browse" href="${packUrl()}">View pack collections</a>
+          <a class="btn2" data-creator="browse" href="?view=nft">View collection packs</a>
         </div>
       </div>
     </div>`;

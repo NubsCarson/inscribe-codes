@@ -1,12 +1,14 @@
 // Local Inscribe integration for the trait-packs client from iq-inscription-nft
 // af959de. Its wire codecs, signing checks, and receipt logic stay together.
-import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import { session } from "../views/nft/session.js";
 import { connect, disconnect, standardWallets, wallets } from "./wallets.js";
 import { hostFor, refreshPackHost } from "./pack-host.js";
 import { assertConnectionChain, sendWalletTransaction } from "./trait-packs/client/transactions.mjs";
 import { createPackClient, packPurchaseKey, reconcilePackTransaction } from "./trait-packs/client/market.mjs";
 import { createSealedPackClient } from "./trait-packs/client/sealed-wallet.mjs";
+import { requestSealedBuyTx, requestSealedDelistTx, requestSealedListTx } from "./trait-packs/client/sealed-trade.mjs";
 import { initializeSealedRelease, readSealedPack, readSealedRelease, sealedAddresses } from "./trait-packs/client/sealed.mjs";
 import { enableOutfits } from "./trait-packs/client/outfits.mjs";
 import { addresses, assertPackDeployment, CLAIM_BUDGET_LAMPORTS, PROVIDER_RESERVE_LAMPORTS, readPool } from "./trait-packs/client/protocol.mjs";
@@ -176,7 +178,7 @@ function checkSnapshot(config, collection, selected, owner, before, data) {
 }
 
 export async function packCollection(config, collectionAddress, { asset, releaseNumber } = {}) {
-  const { connection, venue } = hostFor(config);
+  const { connection, marketplace } = hostFor(config);
   const collection = key(collectionAddress);
   const selected = asset ? key(asset) : null;
   const { program, chain, localGenesis, deployment, apiBase, windowRequests } = config;
@@ -250,7 +252,7 @@ export async function packCollection(config, collectionAddress, { asset, release
     return data;
   }
   async function resaleTerms(asset) {
-    if (!useSealed || !venue) throw Error("Sealed resale is not configured on this local chain");
+    if (!useSealed || !marketplace) throw Error("Sealed resale is not configured on this host");
     asset = key(asset);
     const pool = await verifyPool();
     if (!pool.sealedPacks) throw Error("This collection has no transferable sealed packs");
@@ -271,21 +273,32 @@ export async function packCollection(config, collectionAddress, { asset, release
     if (item.collection !== packCollection) throw Error("The asset is not part of this sealed release");
     return { item, packCollection };
   }
-  const freshListing = async (listed) => {
-    const [live] = await venue.readTensorListings(connection, [key(listed.asset)]);
-    if (!live || live.address !== listed.address || live.seller !== listed.seller ||
-        live.price !== BigInt(listed.price) || live.expiry !== BigInt(listed.expiry))
-      throw Error("The listing changed. Review the latest price and seller.");
-    return live;
-  };
-  async function trade(holder, asset, instructions) {
+  async function sendVersionedTrade(holder, asset, built) {
     const id = purchaseKey(holder.account.address);
     const pending = await pendingPurchases.load(id);
     if (pending) throw Object.assign(Error("Reconcile the previous sealed action first"), { signature: pending.signature });
-    const signature = await sendWalletTransaction({
-      ...params, ...holder, transaction: new Transaction().add(...instructions),
-      beforeSubmit: (receipt) => pendingPurchases.save(id, { ...receipt, asset, kind: "marketplace" }),
+    await assertConnectionChain(connection, chain, localGenesis);
+    const feature = holder.wallet.features["solana:signTransaction"];
+    if (!feature?.supportedTransactionVersions?.includes(0))
+      throw Error("Wallet does not support versioned marketplace transactions");
+    const unsignedBytes = built.transaction.message.serialize();
+    const [output] = await feature.signTransaction({
+      account: holder.account,
+      chain,
+      transaction: built.transaction.serialize(),
     });
+    if (!output?.signedTransaction) throw Error("Wallet returned no signed transaction");
+    const signed = VersionedTransaction.deserialize(output.signedTransaction);
+    const signedBytes = signed.message.serialize();
+    if (signedBytes.length !== unsignedBytes.length || signedBytes.some((b, i) => b !== unsignedBytes[i]))
+      throw Error("Wallet changed the marketplace transaction message");
+    const simulated = await connection.simulateTransaction(signed, { sigVerify: true, commitment: "confirmed" });
+    if (simulated.value.err) throw Error("Marketplace transaction simulation rejected: " + JSON.stringify(simulated.value.err));
+    const expectedSig = bs58.encode(signed.signatures[0]);
+    const validity = await connection.getLatestBlockhash("confirmed");
+    await pendingPurchases.save(id, { signature: expectedSig, ...validity, asset, kind: "marketplace" });
+    const signature = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 3 });
+    await connection.confirmTransaction({ ...validity, signature }, "confirmed");
     try {
       await notify([asset]);
       await pendingPurchases.clear(id, signature);
@@ -300,7 +313,7 @@ export async function packCollection(config, collectionAddress, { asset, release
     localOnly: chain === CHAIN,
     drop,
     latestDrop: pool.activeDrop,
-    marketplace: useSealed && !!venue,
+    marketplace: useSealed && Boolean(marketplace),
     readSealed,
     media: (value) => packMedia(config, value),
     async read({ owner, afterSignature, before } = {}) {
@@ -358,29 +371,30 @@ export async function packCollection(config, collectionAddress, { asset, release
       await verifyPool();
       return checkout.open({ ...holder, asset: key(asset) });
     }),
-    readListings: (assets) => useSealed && venue ? venue.readTensorListings(connection, assets) : Promise.resolve([]),
-    listSealed: ({ asset, price }) => act(async (holder) => {
-      const { item, packCollection } = await resaleTerms(asset);
+    readListings: () => Promise.resolve([]),
+    listSealed: ({ asset, price, currency }) => act(async (holder) => {
+      const { item } = await resaleTerms(asset);
       if (item.owner !== holder.account.address) throw Error("The selected wallet no longer owns this pack");
-      const instruction = await venue.tensorListingInstruction({
-        asset: item.asset, collection: packCollection, seller: item.owner, price: BigInt(price), expiresInSeconds: 86400,
+      const built = await requestSealedListTx({
+        apiBase, mint: item.asset, owner: item.owner, price: BigInt(price), currency,
       });
-      return trade(holder, item.asset, [instruction]);
+      return sendVersionedTrade(holder, item.asset, built);
     }),
-    buyListedSealed: ({ listing, maximumAmount }) => act(async (holder) => {
-      const { item, packCollection } = await resaleTerms(listing.asset);
-      const live = await freshListing(listing);
-      if (holder.account.address === live.seller) throw Error("Use a different wallet to buy this listing");
-      const instructions = await venue.tensorPurchaseInstructions({
-        listing: live, collection: packCollection, buyer: holder.account.address, maximumAmount: BigInt(maximumAmount), creators: [],
+    buyListedSealed: ({ listing, maximumAmount, currency }) => act(async (holder) => {
+      const { item } = await resaleTerms(listing.asset);
+      if (holder.account.address === listing.seller) throw Error("Use a different wallet to buy this listing");
+      const built = await requestSealedBuyTx({
+        apiBase, mint: item.asset, buyer: holder.account.address, owner: listing.seller,
+        maxPrice: BigInt(maximumAmount), currency,
       });
-      return trade(holder, item.asset, instructions);
+      return sendVersionedTrade(holder, item.asset, built);
     }),
     cancelSealedListing: ({ listing }) => act(async (holder) => {
-      const { item, packCollection } = await resaleTerms(listing.asset);
-      const live = await freshListing(listing);
-      const instruction = await venue.tensorCancelInstruction({ listing: live, collection: packCollection, seller: holder.account.address });
-      return trade(holder, item.asset, [instruction]);
+      const { item } = await resaleTerms(listing.asset);
+      const built = await requestSealedDelistTx({
+        apiBase, mint: item.asset, owner: holder.account.address,
+      });
+      return sendVersionedTrade(holder, item.asset, built);
     }),
     changeEquipment: ({ avatar, trait, remove }) => act(async (holder) => {
       await verifyPool();

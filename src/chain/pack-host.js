@@ -45,12 +45,7 @@ export function getPackHost() {
       ...(wsEndpoint ? { wsEndpoint: local(wsEndpoint, location.href, ["ws:", "wss:"]).href } : {}),
     });
     if (await connection.getGenesisHash() !== input.localGenesis) throw Error("RPC chain mismatch");
-    let venue = null;
-    if (input.marketplace === "tensor" || input.marketplace === true) {
-      const adapter = await import("./trait-packs/client/tensor-market.mjs");
-      const account = await connection.getAccountInfo(adapter.TENSOR_PROGRAM, "confirmed");
-      if (account?.executable) venue = adapter;
-    }
+    const marketplace = input.marketplace === "tensor" || input.marketplace === true;
     const collections = Object.freeze((input.collections || []).map((item) => {
       const entry = typeof item === "string" ? { collection: item } : item;
       return Object.freeze({
@@ -64,8 +59,9 @@ export function getPackHost() {
       ...deployment, deployment, chain: CHAIN, localGenesis: input.localGenesis,
       rpc, apiBase, gateway, collections, windowRequests: input.windowRequests,
       creator: input.creator === true,
+      marketplace,
     });
-    hosts.set(config, { connection, burners: new Map(), venue });
+    hosts.set(config, { connection, burners: new Map(), marketplace });
     return config;
   })().catch((error) => { hostRequest = null; throw error; });
   return hostRequest;

@@ -40,7 +40,7 @@ export function render(root, query) {
     if (!body.isConnected) return;
     const entry = config?.collections.find((item) => item.collection === collection || item.slug === collection);
     if (!entry) {
-      body.innerHTML = `<h1 class="pk-title">Trait packs</h1><p class="cm">Packs are unavailable for this collection.</p><a class="btn2" href="${packUrl()}">Browse packs</a>`;
+      body.innerHTML = `<h1 class="pk-title">Trait packs</h1><p class="cm">Packs are unavailable for this collection.</p><a class="btn2" href="?view=nft">All collections</a>`;
     } else {
       const client = await packCollection(config, entry.collection, { asset, releaseNumber });
       if (body.isConnected) dispose = await showCollection(root, body, config, entry, client, asset, wardrobe);
@@ -57,10 +57,12 @@ async function showCollection(root, body, config, entry, client, requestedAsset,
   panel.classList.add("pk-focus");
   panel.classList.remove("win");
   panel.querySelector(".wh").hidden = true;
+  const backHref = entry.slug ? `?view=nft&c=${encodeURIComponent(entry.slug)}` : "?view=nft";
+  const backLabel = entry.slug ? "← Collection" : "← Collections";
   body.innerHTML = `
     <div class="pk-toolbar">
       <nav class="pk-view-links" aria-label="Trait pack views">
-        <a class="pk-quiet" href="${wardrobe ? packUrl(entry.collection, "", drop) : packUrl()}">${wardrobe ? "← Packs" : "← All packs"}</a>
+        <a class="pk-quiet" href="${wardrobe ? packUrl(entry.collection, "", drop) : backHref}">${wardrobe ? "← Packs" : backLabel}</a>
         ${wardrobe ? "" : `<a class="pk-quiet" data-pack="wardrobe-link" href="${wardrobeUrl(entry.collection, undefined, drop)}">Your traits</a>`}
       </nav>
       <div class="pk-wallet" data-pack="wallet"></div>

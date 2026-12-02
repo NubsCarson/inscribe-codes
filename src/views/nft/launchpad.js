@@ -14,21 +14,15 @@ import * as nft from "../../services/nft-backend.js";
 import { imgUrl } from "../../services/gateway.js";
 import { nftMarketOf } from "../../services/markets.js";
 import { addr, paintWalletPill } from "./session.js";
-import { getPackHost } from "../../chain/pack-host.js";
-import { packUrl } from "./pack-links.js";
 
 export async function mount(root) {
   const q = new URLSearchParams(location.search);
-  if (q.has("packs")) {
-    if (q.has("packCreator")) return (await import("./pack-creator.js")).render(root, q);
-    if (q.get("packs")) return (await import("./packs.js")).render(root, q);
-    return desk(root, "packs");
-  }
+  if (q.has("packCreator")) return (await import("./pack-creator.js")).render(root, q);
+  if (q.get("packs")) return (await import("./packs.js")).render(root, q);
   if (q.get("c")) return (await import("./collection.js")).render(root, q.get("c"));
   if (q.get("asset")) return (await import("./viewer.js")).render(root, q.get("asset"));
   if (q.get("single")) return (await import("./single.js")).render(root, q.get("single"));
-  const tab = q.get("tab");
-  return desk(root, tab === "market" || tab === "mine" ? tab : "cols");
+  return desk(root);
 }
 
 // Shared page frame: nav + the viewport-high page column every NFT screen
@@ -73,30 +67,24 @@ export const segsHtml = (minted, supply) => {
 
 // ── desk ───────────────────────────────────────────────────────────────────
 const PER = 6;
-const TABS = [
-  ["cols", "Collections", "?view=nft"],
-  ["market", "Market", "?view=nft&tab=market"],
-  ["mine", "My NFTs", "?view=nft&tab=mine"],
-  ["packs", "Trait packs", packUrl()],
-];
 const st = { tab: "cols", chain: "all", page: 1, cols: null, listings: null };
 
-async function desk(root, tab) {
-  if (st.tab !== tab) st.page = 1;
-  st.tab = tab;
-  const body = frame(root, `
+async function desk(root) {
+  frame(root, `
 <div class="win nf-win nf-lp">
   <div class="wh">
-    <span id="nf_section">${tab === "packs" ? "Trait packs" : "Collections"}</span>
+    <span data-tty>Collections</span>
     <span class="wh-right wh-plain"><select id="nf_chain" class="nf-select">
       <option value="all">All chains</option><option value="solana">◎ Solana</option><option value="robinhood">▲ Robinhood</option>
     </select></span>
   </div>
   <div class="nf-lpbody">
     <div class="nf-tabrow">
-      <nav class="nf-tabs nf-desk-tabs" aria-label="NFT launchpad">
-        ${TABS.map(([id, label, href]) => `<a class="tab" data-tab="${id}" href="${esc(href)}" ${id === "packs" && tab !== "packs" ? "hidden" : ""}>${label}</a>`).join("")}
-      </nav>
+      <div class="nf-tabs lab">
+        <div class="tab" data-tab="cols">Collections</div>
+        <div class="tab" data-tab="market">Market</div>
+        <div class="tab" data-tab="mine">My nfts</div>
+      </div>
       <button class="btn" id="nf_launch">+ Launch a collection</button>
     </div>
     <div id="nf_tabbody" class="nf-tabbody"></div>
@@ -111,22 +99,9 @@ async function desk(root, tab) {
   const chain = root.querySelector("#nf_chain");
   chain.value = st.chain;
   chain.onchange = () => { st.chain = chain.value; st.page = 1; paintTab(root); };
-  for (const link of body.querySelectorAll(".nf-desk-tabs .tab")) link.onclick = (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (link.dataset.tab === st.tab) return;
-    history.pushState(null, "", link.href);
-    st.tab = link.dataset.tab;
-    st.page = 1;
-    paintTab(root);
-  };
+  for (const t of root.querySelectorAll(".tab")) t.onclick = () => { st.tab = t.dataset.tab; st.page = 1; paintTab(root); };
   root.querySelector("#nf_launch").onclick = async () => (await import("./studio.js")).open(root);
 
-  const packTab = body.querySelector('[data-tab="packs"]');
-  getPackHost().then((config) => {
-    if (packTab.isConnected && config?.collections.length) packTab.hidden = false;
-  }).catch(() => {});
   paintTab(root);
   loadActivity(root).catch(() => {
     const el = root.querySelector("#nf_activity");
@@ -135,24 +110,14 @@ async function desk(root, tab) {
 }
 
 async function paintTab(root) {
-  const tab = st.tab;
-  for (const link of root.querySelectorAll(".nf-desk-tabs .tab")) {
-    const active = link.dataset.tab === tab;
-    link.classList.toggle("on", active);
-    if (active) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  root.querySelector("#nf_section").textContent = tab === "packs" ? "Trait packs" : "Collections";
+  for (const t of root.querySelectorAll(".tab")) t.classList.toggle("on", t.dataset.tab === st.tab);
   const el = root.querySelector("#nf_tabbody");
   if (!el) return;
   try {
-    if (tab === "cols") await paintCollections(el);
-    else if (tab === "market") await paintMarket(el);
-    else if (tab === "packs") await paintPacks(el);
+    if (st.tab === "cols") await paintCollections(el);
+    else if (st.tab === "market") paintMarket(el);
     else await paintMine(el);
-  } catch (e) {
-    if (el.isConnected && st.tab === tab) el.innerHTML = '<div class="nf-note">could not load: ' + esc(e.message) + "</div>";
-  }
+  } catch (e) { el.innerHTML = '<div class="nf-note">could not load: ' + esc(e.message) + "</div>"; }
 }
 
 async function paintCollections(el) {
@@ -175,40 +140,6 @@ async function paintCollections(el) {
   </div>`;
   const more = el.querySelector("#nf_more");
   if (more) more.onclick = () => { st.page++; paintCollections(el); };
-}
-
-async function paintPacks(el) {
-  if (st.chain === "robinhood") {
-    el.innerHTML = '<div class="nf-empty"><div class="t">Trait packs are available on Solana.</div></div>';
-    return;
-  }
-  el.innerHTML = '<div class="nf-note" role="status">Loading trait packs…</div>';
-  const config = await getPackHost();
-  if (!el.isConnected || st.tab !== "packs" || st.chain === "robinhood") return;
-  if (!config?.collections.length) {
-    el.innerHTML = '<div class="nf-empty"><div class="t">No pack collections are available.</div></div>';
-    return;
-  }
-  const collections = st.cols || await nft.collections().catch(() => []);
-  if (!el.isConnected || st.tab !== "packs" || st.chain === "robinhood") return;
-  const rows = config.collections.slice(0, st.page * PER);
-  el.innerHTML = `<div class="nf-scroll">
-    <p class="nf-note">Choose a collection to open its trait packs.</p>
-    <div class="nf-colgrid">${rows.map((entry) => {
-      const collection = collections.find((item) => item.collection === entry.collection);
-      const title = collection?.name || entry.title || entry.slug || shortAddr(entry.collection);
-      const cover = collection && coverOf(collection);
-      return `<a class="colcard" href="${esc(packUrl(entry.collection))}">
-        ${cover ? `<div class="cc-cover${collection.banner ? "" : " nf-pack-cover"}"><img src="${esc(cover)}" alt="" loading="lazy"></div>` : ""}
-        <span class="cc-name">${esc(title)}</span>
-        <span class="cc-meta">Four traits per pack · Solana</span>
-        <div class="band"><div class="bandtext"><span class="band-cta">Open packs <span class="bandarrow">→</span></span></div></div>
-      </a>`;
-    }).join("")}</div>
-    ${rows.length < config.collections.length ? '<div class="nf-pager"><button type="button" class="nf-more" id="nf_pack_more">Load more ↓</button></div>' : ""}
-  </div>`;
-  const more = el.querySelector("#nf_pack_more");
-  if (more) more.onclick = () => { st.page++; paintPacks(el); };
 }
 
 function cardHtml(c) {

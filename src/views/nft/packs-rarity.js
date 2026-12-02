@@ -2,7 +2,7 @@
 export const TIER_COLORS = Object.freeze({ common: '#e8e4d6', rare: '#5aa9ff', epic: '#c77dff', legendary: '#ffb347' });
 
 export function initialPoolShares(definitions) {
-  if (!Array.isArray(definitions) || !definitions.length || definitions.length > 16) throw Error('Expected 1–16 catalog definitions');
+  if (!Array.isArray(definitions) || !definitions.length || definitions.length > 16) throw Error('Expected 1-16 catalog definitions');
   const ids = new Set();
   let total = 0;
   for (const definition of definitions) {

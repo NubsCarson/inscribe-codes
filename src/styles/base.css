@@ -34,8 +34,10 @@ img { display: block; }
 
 /* window chrome */
 .win { border: 1px solid var(--acc); outline: 1px dotted var(--acc); outline-offset: 3px; background: var(--bg); }
-.wh { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--acc); background-color: var(--panel2); background-image: radial-gradient(var(--acc) 1px, transparent 1.2px); background-size: 5px 5px; font: 400 11px/1.6 "Silkscreen", monospace; color: var(--mut); }
+.wh { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--acc); background-color: var(--panel2); background-image: radial-gradient(var(--acc) 1px, transparent 1.2px); background-size: 5px 5px; font: 400 11px/1.6 "Silkscreen", monospace; color: var(--mut); min-width: 0; }
 .wh > span, .wh > a, .wh > div { background: var(--bg); padding: 2px 8px; color: var(--ink2); }
+.wh > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wh > a { flex-shrink: 0; white-space: nowrap; }
 .wh .wh-right { margin-left: auto; }
 .wh .wh-plain { padding: 0; }
 .wh .wh-x { cursor: pointer; opacity: 0.7; border: 1px solid var(--line); padding: 0 8px; }
@@ -203,9 +205,7 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .nf-act { flex: 1; min-width: 260px; }
 .nf-lpbody { min-height: 0; overflow: hidden; padding: 20px 22px 22px; flex: 1; display: flex; flex-direction: column; }
 .nf-tabrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.nf-tabs { display: flex; gap: 8px; }
-.nf-desk-tabs { flex-wrap: wrap; }
-.nf-desk-tabs .tab[hidden] { display: none; }
+.nf-tabs { display: flex; gap: 8px; flex-wrap: wrap; max-width: 100%; }
 .nf-tabbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .nf-scroll { flex: 1; min-height: 0; max-height: calc(100vh - 290px); overflow-y: auto; padding-right: 6px; margin-right: -6px; scrollbar-width: thin; scrollbar-color: rgba(63, 210, 79, 0.35) transparent; }
 .nf-colgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
@@ -263,7 +263,6 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .colcard.dim { color: #1b9a20; }
 .cc-cover { position: relative; height: 120px; overflow: hidden; background: var(--panel); flex: 0 0 auto; border: 1px solid var(--line); }
 .cc-cover img { width: 100%; height: 100%; object-fit: cover; filter: saturate(0.9); transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.nf-pack-cover img { object-fit: contain; }
 .colcard:hover .cc-cover img { transform: scale(1.04); }
 .cc-name { margin-top: 12px; font: 400 24px/1.1 "Terminal16", "Jersey 15", monospace; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-segs { display: flex; gap: 2px; height: 16px; margin-top: 10px; }
@@ -357,8 +356,9 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .nf-coldesc.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .nf-descmore { margin-top: 6px; padding: 0; background: none; border: 0; cursor: pointer; font: 400 16px "Jersey 15", monospace; letter-spacing: 0.04em; color: var(--acc); }
 .nf-descmore:hover { color: var(--mut); }
-.nf-collinks { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.nf-collinks .btn2 { padding: 6px 12px; }
+.nf-collinks { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; max-width: 100%; }
+.nf-collinks #nc_pack_setup:not([hidden]) { display: contents; }
+.nf-collinks .btn2 { padding: 6px 12px; max-width: 100%; box-sizing: border-box; }
 .nf-itemsbar { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; flex-wrap: wrap; gap: 10px; }
 .nf-legend { display: flex; gap: 12px; margin-top: 10px; font: 400 16px "Jersey 15", monospace; flex-wrap: wrap; color: var(--mut); }
 .nf-itemscroll { flex: 1; min-height: 160px; max-height: calc(100vh - 470px); overflow-y: auto; margin-top: 10px; padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(63, 210, 79, 0.35) transparent; }
@@ -382,7 +382,7 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .icell-foot span:first-child { opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icell-st { opacity: 0.4; white-space: nowrap; }
 .icell.minted .icell-st { opacity: 1; color: var(--fc); }
-.nf-colright { padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.nf-colright { padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 /* The collection screen has a hero banner; on a short desktop it would push the
    mint panel below a non-scrolling viewport (.nf-page is fixed-height, which is
    right for the desk but wrong here). Let this one screen grow and scroll the
@@ -587,7 +587,7 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .ah-assembled { font: 400 28px/1.1 "Terminal16", "Jersey 15", monospace; color: var(--cta); min-height: 1.1em; }
 
 @media (max-width: 980px) {
-  .nf-colpage { grid-template-columns: 1fr; }
+  .nf-colpage { grid-template-columns: minmax(0, 1fr); }
   .nf-colleft { border-right: none; }
   .nf-itemgrid { grid-template-columns: repeat(4, 1fr); }
   .nf-itemscroll { max-height: none; }
@@ -633,23 +633,29 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
   /* nft desk: one collection card per row, two item cards per row */
   .nf-desk { padding: 10px 8px 12px; gap: 12px; }
   .nf-lpbody { padding: 14px 12px 14px; }
-  .nf-desk-tabs .tab, .nf-tabrow #nf_launch {
+  .nf-tabrow .tab, .nf-tabrow #nf_launch {
     display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-    min-height: 44px; padding-inline: clamp(5px, 1.8vw, 12px); font-size: 16px; white-space: nowrap;
+    min-height: 44px; max-width: 100%; padding-inline: clamp(6px, 2vw, 12px); font-size: 16px;
   }
-  .nf-colgrid { grid-template-columns: 1fr; }
+  .nf-colgrid { grid-template-columns: minmax(0, 1fr); }
   .nf-minegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .nf-act { min-width: 0; }
   .nf-scroll { padding-right: 0; margin-right: 0; }
   .nf-pager { flex-wrap: wrap; }
 
   /* collection page: logo above the title, title wraps */
-  .nf-colleft, .nf-colright { padding: 16px 12px; }
+  .nf-colleft, .nf-colright { padding: 16px 12px; max-width: 100%; box-sizing: border-box; }
   .nf-colhead { flex-direction: column; gap: 12px; }
+  .nf-colinfo { width: 100%; min-width: 0; }
+  .nf-collinks, .nf-vbtns { width: 100%; max-width: 100%; flex-wrap: wrap; }
+  .nf-collinks .btn2, .nf-vbtns .btn2 {
+    display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+    min-height: 44px; max-width: 100%; white-space: normal; padding: 6px 10px; font-size: 16px;
+  }
   .nf-collogo { width: 96px; height: 96px; }
   .nf-colname { font-size: 30px; line-height: 1.05; word-break: break-word; }
   .nf-itemgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-  .nf-pricenum { font-size: 52px; }
+  .nf-pricenum { font-size: clamp(36px, 11vw, 52px); overflow-wrap: anywhere; }
 
   /* popups: use the full width */
   .nf-overlay, .nf-view-dialog[open] { padding: 12px 6px; }
