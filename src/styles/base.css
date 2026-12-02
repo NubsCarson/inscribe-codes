@@ -660,7 +660,7 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .tk-launch-form, .tk-launch-form label { display: grid; }
 .tk-launch-form { gap: 10px; margin-top: 14px; }
 .tk-launch-form label { gap: 2px; min-width: 0; }
-.tk-launch-form label[hidden] { display: none; }
+.tk-launch-form [hidden], .tk-launch-cost [hidden] { display: none; }
 .tk-launch-form input, .tk-launch-form select, .tk-launch-form textarea {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px;
   background: var(--panel2); color: var(--acc); border: 1px solid var(--line);
@@ -671,10 +671,11 @@ a.tk_link:hover > span:last-child { color: var(--acc); }
 .tk-form-identity { grid-template-columns: minmax(0, 1fr) 140px; }
 .tk-form-buy { grid-template-columns: minmax(0, 180px) minmax(0, 1fr); }
 .tk-launch-form :is(input, textarea, select):focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
-.tk-launch-form p { margin: 0; }
+.tk-launch-form p { margin: 0; overflow-wrap: anywhere; }
+.tk-buy-note { color: var(--mut); }
 .tk-launch-cost { border: 1px solid var(--line); }
 .tk-launch-cost .kv { padding: 6px 12px; }
-.tk-launch-cost .kv > span:last-child { color: var(--acc); }
+.tk-launch-cost .kv > span:last-child { color: var(--acc); overflow-wrap: anywhere; }
 .tk-form-back { display: block; margin: 10px auto 0; background: none; color: inherit; border: 0; }
 @media (max-width: 460px) {
   .tk-form-grid { grid-template-columns: minmax(0, 1fr); }

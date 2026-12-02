@@ -16,6 +16,8 @@ import { nav, paintWalletPill as paintNavWallet } from "../../ui/nav.js";
 
 import { currencies } from "../../services/nft-backend.js";
 import { HOOD_PAIRS, IQ_LAUNCH_FEE_SOL } from "../../chain/launch/options.js";
+import { supportsTransactionVersion } from "../../chain/wallets.js";
+import { parseSolToLamports } from "../../chain/launch/txv1.js";
 
 const hasMarketPrice = (row) => Number.isFinite(Number(row.priceUsd)) && Number(row.priceUsd) > 0;
 
@@ -143,6 +145,13 @@ async function wireWallet(root) {
 }
 
 const walletAddr = () => (st.chain === "solana" ? (st.sol.wallet ? st.sol.wallet.publicKey.toBase58() : null) : st.hood.address);
+const solWalletSupportsV1 = () =>
+  Boolean(
+    st.sol.wallet && (
+      supportsTransactionVersion(st.sol.wallet, 1, "signTransaction") ||
+      supportsTransactionVersion(st.sol.wallet, 1, "signAndSendTransaction")
+    )
+  );
 
 const paintWalletPill = (root) => paintNavWallet(root.querySelector("#nav_wallet"), walletAddr(), st.connectWallet, st.disconnectWallet);
 
@@ -491,8 +500,20 @@ function formHtml() {
   const solana = st.chain === "solana";
   const options = st.launchOptions || {};
   const unit = solana ? "SOL" : "ETH";
-  const field = (label, key, type = "text", attrs = "") =>
-    `<label><span class="sm">${label}</span><input name="${key}" type="${type}" value="${esc(options[key] || "")}" ${attrs}></label>`;
+  const canSolBuy = solana && solWalletSupportsV1();
+  const isSolPair = !options.pair;
+  const showSolBuy = canSolBuy && isSolPair;
+  const solBuyNote = !canSolBuy
+    ? "SOL opening buys require a wallet that advertises Solana v1 transactions."
+    : !isSolPair
+      ? "Opening buys on Solana are only available for the SOL pair."
+      : "";
+  const field = (label, key, type = "text", attrs = "", wrapAttrs = "") =>
+    `<label${wrapAttrs ? " " + wrapAttrs : ""}><span class="sm">${label}</span><input name="${key}" type="${type}" value="${esc(options[key] || "")}" ${attrs}></label>`;
+  const buyAttrs = solana
+    ? `inputmode="decimal" placeholder="0"${showSolBuy ? "" : " disabled"}`
+    : 'inputmode="decimal" placeholder="0"';
+  const buyWrapAttrs = solana ? `id="tk_buy_wrap"${showSolBuy ? "" : " hidden"}` : "";
   return `
     <div class="big" data-tty>Step 2 of 2: name it and launch</div>
     <form id="tk_form" class="tk-launch-form">
@@ -505,21 +526,22 @@ function formHtml() {
         <option value="">${unit}</option>
       </select></label>
       <p id="tk_pair_hint" class="sm">The pair is fixed at launch.</p>
-      <div class="${solana ? "" : "tk-form-grid tk-form-buy"}">
-        ${solana ? "" : field('<span id="tk_buy_label">Opening buy</span>', "initialBuy", "text", 'inputmode="decimal" placeholder="0"')}
+      <div id="tk_buy_row" class="${!solana || showSolBuy ? "tk-form-grid tk-form-buy" : ""}">
+        ${field('<span id="tk_buy_label">Opening buy (' + unit + ')</span>', "initialBuy", "text", buyAttrs, buyWrapAttrs)}
         ${field("X link (optional)", "twitter", "url", 'placeholder="https://x.com/..."')}
       </div>
+      ${solana ? `<p id="tk_sol_buy_note" class="sm tk-buy-note"${solBuyNote ? "" : " hidden"}>${esc(solBuyNote)}</p>` : ""}
       ${solana ? "" : field("Minimum coins to receive", "minTokensOut", "text", 'inputmode="decimal"')}
       ${solana ? "" : '<p class="sm">A stock opening buy may require an approval for the exact amount.</p>'}
       <div class="sm tk-launch-cost">
         <div class="kv"><span>${solana ? "IQ launcher fee" : "Pons launch fee"}</span><span>${solana ? IQ_LAUNCH_FEE_SOL + " SOL" : "quoted before signing"}</span></div>
-        ${solana ? "" : '<div class="kv"><span>opening buy</span><span id="tk_buy_cost"></span></div>'}
+        <div class="kv" id="tk_buy_cost_row"${solana && !showSolBuy ? " hidden" : ""}><span>opening buy</span><span id="tk_buy_cost"></span></div>
       </div>
       <p class="sm">${solana ? "Inscription and network fees are additional." : "Gas and inscription costs are additional."}</p>
       ${st.error ? `<p class="sm" role="alert" style="color:var(--bad)">${esc(st.error)}</p>` : ""}
       <button id="tk_launch" class="cta" type="submit">Launch on ${ch().venue}</button>
     </form>
-    <button class="sm lnk tk-form-back" type="button" id="tk_back">← back</button>`;
+    <button class="sm lnk tk-form-back" type="button" id="tk_back">&larr; back</button>`;
 }
 
 function doneHtml() {
@@ -574,8 +596,33 @@ function wireModalEvents(root, modal) {
     const pair = form.elements.namedItem("pair");
     const buy = form.elements.namedItem("initialBuy");
     const minimum = form.elements.namedItem("minTokensOut");
+    const buyRow = form.querySelector("#tk_buy_row");
+    const buyWrap = form.querySelector("#tk_buy_wrap");
+    const buyNote = form.querySelector("#tk_sol_buy_note");
+    const buyCostRow = form.querySelector("#tk_buy_cost_row");
     const updateBuy = () => {
       if (!buy) return;
+      if (st.chain === "solana") {
+        const canSolBuy = solWalletSupportsV1();
+        const isSolPair = !pair.value;
+        const showSolBuy = canSolBuy && isSolPair;
+        buy.disabled = !showSolBuy;
+        if (buyWrap) buyWrap.hidden = !showSolBuy;
+        if (buyRow) buyRow.className = showSolBuy ? "tk-form-grid tk-form-buy" : "";
+        if (buyCostRow) buyCostRow.hidden = !showSolBuy;
+        if (buyNote) {
+          const msg = !canSolBuy
+            ? "SOL opening buys require a wallet that advertises Solana v1 transactions."
+            : !isSolPair
+              ? "Opening buys on Solana are only available for the SOL pair."
+              : "";
+          buyNote.textContent = msg;
+          buyNote.hidden = !msg;
+        }
+        form.querySelector("#tk_buy_label").textContent = "Opening buy (SOL)";
+        form.querySelector("#tk_buy_cost").textContent = `${showSolBuy ? (buy.value.trim() || "0") : "0"} SOL`;
+        return;
+      }
       const unit = pair.selectedOptions[0]?.textContent || "";
       form.querySelector("#tk_buy_label").textContent = `Opening buy (${unit})`;
       form.querySelector("#tk_buy_cost").textContent = `${buy.value.trim() || "0"} ${unit}`;
@@ -661,8 +708,27 @@ function readForm(root, form, validate = true) {
   if (!validate) return;
   const utf8 = new TextEncoder();
   if (!st.name || !st.symbol || (st.chain === "solana" && (utf8.encode(st.name).length > 32 || utf8.encode(st.symbol).length > 13))) {
-    st.error = "Enter a name and symbol within the venue’s length limits.";
-  } else if (options.initialBuy && !/^\d+(?:\.\d+)?$/.test(options.initialBuy)) {
+    st.error = "Enter a name and symbol within the venue's length limits.";
+  } else if (st.chain === "solana" && options.initialBuy) {
+    try {
+      const lamports = parseSolToLamports(options.initialBuy);
+      if (lamports > 0n) {
+        if (options.pair) {
+          st.error = "Opening buys on Solana are only available for the SOL pair.";
+        } else if (!solWalletSupportsV1()) {
+          st.error = "Your connected wallet does not advertise Solana v1 transaction support for an opening buy.";
+        } else {
+          st.error = null;
+          return true;
+        }
+      } else {
+        st.error = null;
+        return true;
+      }
+    } catch (e) {
+      st.error = e.message;
+    }
+  } else if (st.chain !== "solana" && options.initialBuy && !/^\d+(?:\.\d+)?$/.test(options.initialBuy)) {
     st.error = "Enter a non-negative initial buy amount.";
   } else if (options.minTokensOut && (!/^\d+(?:\.\d+)?$/.test(options.minTokensOut) || Number(options.minTokensOut) <= 0)) {
     st.error = "Enter a positive minimum number of coins to receive.";
@@ -813,8 +879,17 @@ async function startLaunch(root) {
 
 async function launchSolana(root) {
   const connection = rpcConnect();
-  const options = st.launchOptions;
-  const { launchOnPump, preparePump } = await import("../../chain/launch/pumpfun.js");
+  const options = st.launchOptions || {};
+  const { launchOnPump, preparePump, walletSupportsSolOpeningBuy } = await import("../../chain/launch/pumpfun.js");
+  const buyLamports = parseSolToLamports(options.initialBuy);
+  if (buyLamports > 0n) {
+    if (options.pair) {
+      throw new Error("Opening buys on Solana are only available for the SOL pair.");
+    }
+    if (!walletSupportsSolOpeningBuy(st.sol.wallet)) {
+      throw new Error("Your connected wallet does not advertise Solana v1 transaction support, which is required for a SOL opening buy.");
+    }
+  }
   const terms = await preparePump(connection, options.pair);
   const burner = await ensureSolBurner();
   const who = walletAddr();
@@ -854,7 +929,7 @@ async function launchSolana(root) {
   liveProgress(root, 35, "creating the coin on pump.fun");
   st.result = await launchOnPump({
     connection, wallet: st.sol.wallet, name: st.name, symbol: st.symbol,
-    uri: metaUrl(metaSig), terms, draft,
+    uri: metaUrl(metaSig), terms, initialBuy: options.initialBuy, draft,
     onStep: (label) => liveProgress(root, Math.min(90, st.progress + 18), label),
   });
 
