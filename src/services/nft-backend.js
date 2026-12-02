@@ -38,3 +38,5 @@ export const recent = async (slug, limit = 8) => (await read("/c/" + slug + "/re
 export const listings = (slug, limit = 200) => read("/c/" + slug + "/listings?limit=" + limit);
 export const held = async (wallet) => (await read("/owner/" + wallet)).items || [];
 export const assetInfo = (address) => read("/asset/" + address);
+
+export const currencies = async () => (await read("/creator/currencies")).currencies || [];

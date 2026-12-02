@@ -1,92 +1,58 @@
-// pump.fun launcher. PumpPortal trade-local returns the UNSIGNED create tx;
-// the platform fee transfer is appended into that SAME message (atomic: the
-// fee is only ever paid if the create lands), the fresh mint keypair signs,
-// then the user's wallet signs and sends. Returns { mint, sig }.
+// Build the selected launch locally with Pump's SDK. No transaction-builder
+// service supplies instructions for the connected wallet to sign.
 import { Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { OnlinePumpSdk, PUMP_SDK } from "@pump-fun/pump-sdk";
+import { IQ_LAUNCH_FEE_SOL, SOL_MINT } from "./options.js";
 
-const PORTAL_URL = "https://pumpportal.fun/api/trade-local";
 const FEE_WALLET = new PublicKey("5eCDJGbuS1k5ELso8h6fnMVEJpjmrCHoX1sS92Txa9Rh");
-export const FEE_SOL = 0.069;
-const PUMP_ID = new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
-const CREATE_V2_DISC = [0xd6, 0x90, 0x4c, 0xec, 0x5f, 0x8b, 0x31, 0xb4];
+const SOL = new PublicKey(SOL_MINT);
 
-export async function launchOnPump({ connection, wallet, name, symbol, uri, devBuySol = 0, onStep = () => {} }) {
-  if (!wallet || !wallet.publicKey) throw new Error("connect your Solana wallet before launching the token");
-  const owner = wallet.publicKey;
+export async function preparePump(connection, pair) {
+  const online = new OnlinePumpSdk(connection);
+  const quoteMint = pair ? new PublicKey(pair) : SOL;
+  const [global, quote] = await Promise.all([
+    online.fetchGlobal(), pair ? online.resolveQuoteMint(quoteMint) : null,
+  ]);
+  if (!global.isHolderRewardEnabled) throw new Error("Pump has disabled holder rewards.");
+  return { quoteMint, quoteTokenProgram: quote?.quoteTokenProgram, pumpQuote: quote?.pumpQuote?.accounts,
+    holderReward: true, mayhemMode: false };
+}
 
-  onStep("building the create transaction");
-  const mintKp = Keypair.generate();
-  const res = await fetch(PORTAL_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      publicKey: owner.toBase58(),
-      action: "create",
-      tokenMetadata: { name, symbol, uri },
-      mint: mintKp.publicKey.toBase58(),
-      denominatedInSol: "true",
-      amount: devBuySol,
-      slippage: 10,
-      priorityFee: 0.0005,
-      pool: "pump",
-    }),
-  });
-  if (!res.ok) throw new Error("pumpportal rejected the create (" + res.status + "): " + (await res.text()).slice(0, 200));
-  const tx = VersionedTransaction.deserialize(new Uint8Array(await res.arrayBuffer()));
+const PACKET_BYTES = 1232;
 
-  // The create tx uses an address lookup table, so decompiling needs the
-  // resolved table accounts, and the recompile passes them back so the message
-  // stays within size.
-  const lookups = [];
-  for (const l of tx.message.addressTableLookups) {
-    const info = await connection.getAddressLookupTable(l.accountKey);
-    if (!info || !info.value) throw new Error("could not resolve the create tx lookup table " + l.accountKey.toBase58());
-    lookups.push(info.value);
+function packetFits(message) {
+  try { return new VersionedTransaction(message).serialize().length <= PACKET_BYTES; }
+  catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
   }
-  const msg = TransactionMessage.decompile(tx.message, { addressLookupTableAccounts: lookups });
+}
 
-  // Holder rewards: pump's create_v2 takes trailing optional args PumpPortal
-  // omits; appending is_cashback=false + creator_fee_bps=0 + is_holder_reward=
-  // true flips the coin so fees stream to holders, permanently. The dev-buy
-  // then needs the holder creator vault: bonding_curve.creator becomes
-  // PDA("holder-rewards", mint), so the buy's creator_vault PDA derives from
-  // that instead of the wallet. (Both verified by mainnet simulation.)
-  const seed = (s) => new TextEncoder().encode(s);
-  const holderCreator = PublicKey.findProgramAddressSync([seed("holder-rewards"), mintKp.publicKey.toBuffer()], PUMP_ID)[0];
-  const holderVault = PublicKey.findProgramAddressSync([seed("creator-vault"), holderCreator.toBuffer()], PUMP_ID)[0];
-  const walletVault = PublicKey.findProgramAddressSync([seed("creator-vault"), owner.toBuffer()], PUMP_ID)[0];
-  let patched = false;
-  for (const ix of msg.instructions) {
-    const d = ix.data;
-    if (ix.programId.equals(PUMP_ID) && d.length >= 8 && CREATE_V2_DISC.every((b, i) => d[i] === b)) {
-      const d2 = new Uint8Array(d.length + 10); // +[0] +u64(0) +[1]
-      d2.set(d);
-      d2[d.length + 9] = 1;
-      ix.data = d2;
-      patched = true;
-    }
-    for (const k of ix.keys) if (k.pubkey.equals(walletVault)) k.pubkey = holderVault;
-  }
-  if (!patched) throw new Error("could not enable holder rewards: the create instruction did not match create_v2. launch aborted before any signature; retry.");
+export async function launchOnPump({ connection, wallet, name, symbol, uri, terms, draft = {}, onStep }) {
+  const user = wallet.publicKey;
+  const mint = draft.mint ??= Keypair.generate();
+  const params = { ...terms, name, symbol, uri, mint: mint.publicKey, creator: user, user };
+  const instructions = [await PUMP_SDK.createV2Instruction(params)];
 
-  msg.instructions.push(SystemProgram.transfer({ fromPubkey: owner, toPubkey: FEE_WALLET, lamports: Math.round(FEE_SOL * 1e9) }));
-  const withFee = new VersionedTransaction(msg.compileToV0Message(lookups));
-  withFee.sign([mintKp]);
+  instructions.push(SystemProgram.transfer({ fromPubkey: user, toPubkey: FEE_WALLET, lamports: Math.round(IQ_LAUNCH_FEE_SOL * 1e9) }));
+  const block = await connection.getLatestBlockhash();
+  const compiled = new TransactionMessage({ payerKey: user, recentBlockhash: block.blockhash, instructions }).compileToV0Message();
+  if (!packetFits(compiled)) throw new Error("This launch exceeds Solana’s transaction size limit. Try a shorter name or symbol.");
+  const tx = new VersionedTransaction(compiled);
+  tx.sign([mint]);
+  onStep("checking the launch before wallet approval");
+  const { value } = await connection.simulateTransaction(tx);
+  if (value.err) throw new Error("Pump launch simulation failed: " + (value.logs?.findLast((line) => line.includes("Error Message")) || JSON.stringify(value.err)));
 
   onStep("approve the transaction in your wallet");
-  const sent = await wallet.signAndSendTransaction(withFee);
-  const sig = (sent && sent.signature) || sent;
-
+  const sent = await wallet.signAndSendTransaction(tx);
+  const sig = sent?.signature || sent;
   onStep("confirming on solana");
-  // Poll instead of confirmTransaction: PumpPortal picked the blockhash, and
-  // polling survives RPC websocket hiccups.
-  for (let i = 0; i < 40; i++) {
-    const st = (await connection.getSignatureStatuses([sig])).value[0];
-    if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
-      if (st.err) throw new Error("transaction failed on chain: " + JSON.stringify(st.err));
-      return { mint: mintKp.publicKey.toBase58(), sig };
-    }
-    await new Promise((r) => setTimeout(r, 1500));
+  try {
+    const { value: confirmed } = await connection.confirmTransaction({ signature: sig, ...block }, "confirmed");
+    if (confirmed.err) throw new Error(JSON.stringify(confirmed.err));
+  } catch (error) {
+    throw new Error("Check transaction " + sig + " before retrying: " + error.message);
   }
-  throw new Error("the launch transaction did not confirm in time; check " + sig + " on an explorer before retrying");
+  return { mint: mint.publicKey.toBase58(), sig };
 }

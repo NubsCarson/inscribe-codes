@@ -14,6 +14,9 @@ import { connect as rpcConnect } from "../../chain/rpc.js";
 import { estimateCost } from "../../chain/burner.js";
 import { nav, paintWalletPill as paintNavWallet } from "../../ui/nav.js";
 
+import { currencies } from "../../services/nft-backend.js";
+import { HOOD_PAIRS, IQ_LAUNCH_FEE_SOL } from "../../chain/launch/options.js";
+
 const hasMarketPrice = (row) => Number.isFinite(Number(row.priceUsd)) && Number(row.priceUsd) > 0;
 
 const CAP_KB = 256; // encoded row cap for the in-browser path; bigger goes via the SDK
@@ -21,12 +24,8 @@ const SDK_DOCS = "https://iqlabs.mintlify.app/docs-typescript";
 
 // The only place the two chains differ.
 const CHAINS = {
-  solana: { label: "SOLANA", market: "solana", venue: "pump.fun", devBuy: true,
-    feeLine: [["platform fee", "0.069 SOL"]],
-    totalFor: (devBuy) => "~" + (0.069 + devBuy + 0.003).toFixed(3) + " SOL" },
-  hood: { label: "ROBINHOOD", market: "robinhood", venue: "Pons", devBuy: false,
-    feeLine: [["pons launch fee", "0.0005 ETH"]],
-    totalFor: () => "~0.0015 ETH + gas" },
+  solana: { label: "SOLANA", market: "solana", venue: "pump.fun" },
+  hood: { label: "ROBINHOOD", market: "robinhood", venue: "Pons" },
 };
 
 const st = {
@@ -37,7 +36,7 @@ const st = {
   text: "", staged: null, picked: null,
   ascii: { dataUrl: null, font: 8, spacing: -2, out: "" },
   srcSig: null, srcKind: null,
-  name: "", symbol: "", desc: "", devBuy: 0, xlink: "",
+  name: "", symbol: "", desc: "", launchOptions: null, pumpDraft: null,
   result: null, error: null, progress: 0, stepLabel: "",
   coins: [], priced: {}, info: {},
 };
@@ -114,6 +113,7 @@ function paintChainNav(root) {
 function switchChain(root, chain) {
   if (st.chain === chain) return;
   st.chain = chain;
+  st.launchOptions = null;
   st.open = false; st.picked = null; st.staged = null;
   st.sol.mine = null; st.hood.mine = null;
   st.coins = []; st.priced = {};
@@ -315,7 +315,7 @@ async function solanaInfo(c) {
   if (!m) return { description: "", attributes: [["inscription tx", c.src]] };
   const attributes = (m.attributes || []).map((a) => [a.trait_type, a.value]);
   if (c.meta) attributes.push(["metadata inscription", c.meta]);
-  return { description: m.description || "", website: m.website, twitter: m.twitter, external: m.external_url, attributes };
+  return { description: m.description || "", website: m.website, twitter: m.twitter, telegram: m.telegram, external: m.external_url, attributes };
 }
 
 // Robinhood: the Pons token holds its description + socials itself.
@@ -488,27 +488,38 @@ function progressHtml() {
 }
 
 function formHtml() {
-  const devBuy = Number(st.devBuy) || 0;
-  const fees = [...ch().feeLine, ...(ch().devBuy ? [["dev buy", devBuy + " SOL"]] : []), ["total", ch().totalFor(devBuy)]];
+  const solana = st.chain === "solana";
+  const options = st.launchOptions || {};
+  const unit = solana ? "SOL" : "ETH";
+  const field = (label, key, type = "text", attrs = "") =>
+    `<label><span class="sm">${label}</span><input name="${key}" type="${type}" value="${esc(options[key] || "")}" ${attrs}></label>`;
   return `
     <div class="big" data-tty>Step 2 of 2: name it and launch</div>
-    <div class="tk_row" style="display:flex;gap:10px;margin-top:14px">
-      <div style="flex:1"><div class="sm">Name</div><input id="tk_name" value="${esc(st.name)}" style="width:100%;box-sizing:border-box;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:18px;padding:9px 10px"></div>
-      <div style="flex:0 0 140px"><div class="sm">Symbol</div><input id="tk_sym" value="${esc(st.symbol)}" maxlength="10" style="width:100%;box-sizing:border-box;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:18px;padding:9px 10px"></div>
-    </div>
-    <div class="sm" style="margin-top:10px">Description</div>
-    <textarea id="tk_desc" style="width:100%;box-sizing:border-box;min-height:54px;resize:vertical;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:16px;padding:9px 10px">${esc(st.desc)}</textarea>
-    <div class="tk_row" style="display:flex;gap:10px;margin-top:10px">
-      ${ch().devBuy ? `<div style="flex:0 0 180px"><div class="sm">Initial dev buy (SOL)</div><input id="tk_buy" value="${st.devBuy || ""}" placeholder="0" style="width:100%;box-sizing:border-box;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:18px;padding:9px 10px"></div>` : ""}
-      <div style="flex:1"><div class="sm">X link (optional)</div><input id="tk_x" value="${esc(st.xlink)}" placeholder="https://x.com/..." style="width:100%;box-sizing:border-box;background:var(--panel2);color:var(--acc);border:1px solid var(--line);font:inherit;font-size:18px;padding:9px 10px"></div>
-    </div>
-    <div style="margin-top:12px;border:1px solid var(--line)" class="sm">
-      ${fees.map(([k, v]) => `<div class="kv" style="padding:6px 12px"><span>${k}</span><span style="color:var(--acc)">${v}</span></div>`).join("")}
-    </div>
-    <div class="sm" style="margin-top:8px">${st.chain === "solana" ? "Fees stream to token holders (holder-rewards coin). If the launch does not go through, the platform fee is not charged." : "Launched on Pons; the coin page links back to your on-chain original. If the launch does not go through, nothing is charged."}</div>
-    ${st.error ? `<div class="sm" style="margin-top:10px;color:var(--bad)">${esc(st.error)}</div>` : ""}
-    <button id="tk_launch" class="cta" style="width:100%;margin-top:12px;text-align:center">Launch on ${ch().venue}</button>
-    <div class="sm lnk" id="tk_back" style="margin-top:10px;text-align:center">&larr; back</div>`;
+    <form id="tk_form" class="tk-launch-form">
+      <div class="tk-form-grid tk-form-identity">
+        <label><span class="sm">Name</span><input id="tk_name" value="${esc(st.name)}" maxlength="32" required></label>
+        <label><span class="sm">Symbol</span><input id="tk_sym" value="${esc(st.symbol)}" maxlength="${solana ? 13 : 10}" required></label>
+      </div>
+      <label><span class="sm">Description</span><textarea id="tk_desc" rows="2" ${solana ? "" : 'maxlength="256"'}>${esc(st.desc)}</textarea></label>
+      <label><span class="sm">Trading pair</span><select name="pair" aria-describedby="tk_pair_hint">
+        <option value="">${unit}</option>
+      </select></label>
+      <p id="tk_pair_hint" class="sm">The pair is fixed at launch.</p>
+      <div class="${solana ? "" : "tk-form-grid tk-form-buy"}">
+        ${solana ? "" : field('<span id="tk_buy_label">Opening buy</span>', "initialBuy", "text", 'inputmode="decimal" placeholder="0"')}
+        ${field("X link (optional)", "twitter", "url", 'placeholder="https://x.com/..."')}
+      </div>
+      ${solana ? "" : field("Minimum coins to receive", "minTokensOut", "text", 'inputmode="decimal"')}
+      ${solana ? "" : '<p class="sm">A stock opening buy may require an approval for the exact amount.</p>'}
+      <div class="sm tk-launch-cost">
+        <div class="kv"><span>${solana ? "IQ launcher fee" : "Pons launch fee"}</span><span>${solana ? IQ_LAUNCH_FEE_SOL + " SOL" : "quoted before signing"}</span></div>
+        ${solana ? "" : '<div class="kv"><span>opening buy</span><span id="tk_buy_cost"></span></div>'}
+      </div>
+      <p class="sm">${solana ? "Inscription and network fees are additional." : "Gas and inscription costs are additional."}</p>
+      ${st.error ? `<p class="sm" role="alert" style="color:var(--bad)">${esc(st.error)}</p>` : ""}
+      <button id="tk_launch" class="cta" type="submit">Launch on ${ch().venue}</button>
+    </form>
+    <button class="sm lnk tk-form-back" type="button" id="tk_back">← back</button>`;
 }
 
 function doneHtml() {
@@ -553,15 +564,67 @@ function wireModalEvents(root, modal) {
   const again = modal.querySelector(".tk_again");
   if (again) again.onclick = () => {
     st.phase = "menu"; st.picked = null; st.staged = null; st.text = ""; st.ascii = { dataUrl: null, font: 8, spacing: -2, out: "" };
-    st.srcSig = null; st.srcKind = null; st.result = null; st.error = null; st.progress = 0;
+    st.srcSig = null; st.srcKind = null; st.launchOptions = null; st.pumpDraft = null; st.result = null; st.error = null; st.progress = 0;
     paintModal(root);
   };
   const go = modal.querySelector("#tk_go");
   if (go) go.onclick = () => (walletAddr() ? startInscribe(root) : st.connectWallet().catch((e) => alert(e.message)));
-  const launch = modal.querySelector("#tk_launch");
-  if (launch) launch.onclick = () => { if (readForm(root, modal)) startLaunch(root); };
-  const back = modal.querySelector("#tk_back");
-  if (back) back.onclick = () => { readForm(root, modal); st.phase = "menu"; st.error = null; paintModal(root); };
+  const form = modal.querySelector("#tk_form");
+  if (form) {
+    const pair = form.elements.namedItem("pair");
+    const buy = form.elements.namedItem("initialBuy");
+    const minimum = form.elements.namedItem("minTokensOut");
+    const updateBuy = () => {
+      if (!buy) return;
+      const unit = pair.selectedOptions[0]?.textContent || "";
+      form.querySelector("#tk_buy_label").textContent = `Opening buy (${unit})`;
+      form.querySelector("#tk_buy_cost").textContent = `${buy.value.trim() || "0"} ${unit}`;
+      if (minimum) {
+        minimum.required = Number(buy.value) > 0;
+        minimum.disabled = !minimum.required;
+        minimum.closest("label").hidden = minimum.disabled;
+      }
+    };
+    const previousPair = st.launchOptions?.pair;
+    const submit = form.querySelector("#tk_launch");
+    if (previousPair) {
+      const pending = new Option("Checking previous pair…", previousPair, true, true);
+      pending.disabled = true;
+      pair.add(pending);
+      submit.disabled = true;
+    }
+    if (buy) buy.oninput = updateBuy;
+    pair.onchange = () => {
+      submit.disabled = false;
+      updateBuy();
+    };
+    updateBuy();
+    loadLaunchPairs(st.chain).then(pairs => {
+      if (!form.isConnected) return;
+      for (const [label, address] of pairs) {
+        if (address === previousPair) {
+          const option = pair.options[1];
+          option.textContent = label;
+          option.disabled = false;
+        } else pair.add(new Option(label, address));
+      }
+      if (previousPair && pair.options[1].disabled) pair.options[1].textContent = "Previous pair unavailable";
+      submit.disabled = pair.selectedOptions[0].disabled;
+      updateBuy();
+    }).catch(() => {
+      if (!form.isConnected) return;
+      form.querySelector("#tk_pair_hint").textContent = "Stock pairs could not be loaded.";
+      if (previousPair) pair.options[1].textContent = "Previous pair unavailable";
+    });
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (readForm(root, form)) void startLaunch(root);
+    };
+    modal.querySelector("#tk_back").onclick = () => {
+      readForm(root, form, false);
+      st.phase = "menu"; st.error = null; paintModal(root);
+    };
+  }
   if (st.tab === "pick" && walletAddr() && st.phase === "menu") loadMine(root);
 }
 
@@ -574,15 +637,41 @@ function refreshEstimate(modal) {
   if (size) size.textContent = sizeLine();
 }
 
-function readForm(root, modal) {
-  st.name = ((modal.querySelector("#tk_name") || {}).value || st.name).trim();
-  st.symbol = ((modal.querySelector("#tk_sym") || {}).value || st.symbol).toUpperCase().trim();
-  const d = modal.querySelector("#tk_desc"); if (d) st.desc = d.value;
-  st.devBuy = parseFloat((modal.querySelector("#tk_buy") || {}).value) || 0;
-  st.xlink = ((modal.querySelector("#tk_x") || {}).value || "").trim();
-  if (!st.name || !st.symbol) { st.error = "name and symbol are required"; paintModal(root); return false; }
-  st.error = null;
-  return true;
+async function loadLaunchPairs(chain) {
+  const offered = await currencies();
+  const stocks = offered.filter(c => c.issuer === "Backpack Securities");
+  if (!stocks.length) return [];
+  if (chain === "hood") {
+    const [{ readProvider }, { approvedPairs }] = await Promise.all([import("../../chain/evm.js"), import("../../chain/launch/pons.js")]);
+    return approvedPairs(readProvider(), HOOD_PAIRS);
+  }
+  const { OnlinePumpSdk } = await import("@pump-fun/pump-sdk");
+  const listed = await new OnlinePumpSdk(rpcConnect()).fetchSupportedQuoteMints();
+  const supported = new Set(listed.map(({ mint }) => mint.toBase58()));
+  return stocks.filter(c => supported.has(c.mint)).map(c => [c.symbol, c.mint]);
+}
+
+function readForm(root, form, validate = true) {
+  const data = new FormData(form);
+  st.name = form.querySelector("#tk_name").value.trim();
+  st.symbol = form.querySelector("#tk_sym").value.toUpperCase().trim();
+  st.desc = form.querySelector("#tk_desc").value;
+  const options = Object.fromEntries(data);
+  st.launchOptions = options;
+  if (!validate) return;
+  const utf8 = new TextEncoder();
+  if (!st.name || !st.symbol || (st.chain === "solana" && (utf8.encode(st.name).length > 32 || utf8.encode(st.symbol).length > 13))) {
+    st.error = "Enter a name and symbol within the venue’s length limits.";
+  } else if (options.initialBuy && !/^\d+(?:\.\d+)?$/.test(options.initialBuy)) {
+    st.error = "Enter a non-negative initial buy amount.";
+  } else if (options.minTokensOut && (!/^\d+(?:\.\d+)?$/.test(options.minTokensOut) || Number(options.minTokensOut) <= 0)) {
+    st.error = "Enter a positive minimum number of coins to receive.";
+  } else {
+    st.error = null;
+    return true;
+  }
+  paintModal(root);
+  return false;
 }
 
 const hasContent = () =>
@@ -724,6 +813,9 @@ async function startLaunch(root) {
 
 async function launchSolana(root) {
   const connection = rpcConnect();
+  const options = st.launchOptions;
+  const { launchOnPump, preparePump } = await import("../../chain/launch/pumpfun.js");
+  const terms = await preparePump(connection, options.pair);
   const burner = await ensureSolBurner();
   const who = walletAddr();
   const image = st.srcKind === "image" ? imgUrl(st.srcSig) : renderUrl(st.srcSig);
@@ -731,7 +823,7 @@ async function launchSolana(root) {
   const meta = {
     name: st.name, symbol: st.symbol,
     description: (st.desc.trim() ? st.desc.trim() + "\n\n" : "") + "fully on-chain: this coin's artwork and metadata are Solana inscriptions. recover them with the IQ SDK from the chain alone. original: " + viewLink,
-    image, external_url: viewLink, website: st.xlink || viewLink, showName: true,
+    image, external_url: viewLink, website: options.twitter || viewLink, showName: true,
     attributes: [
       { trait_type: "inscription tx", value: st.srcSig },
       { trait_type: "inscription kind", value: st.srcKind },
@@ -741,21 +833,28 @@ async function launchSolana(root) {
     ],
     properties: { category: "image", files: [{ uri: image, type: "image/png" }] },
   };
-  if (st.xlink) meta.twitter = st.xlink;
+  if (options.twitter) meta.twitter = options.twitter;
   // Warm the gateway caches: pump fetches uri + image with short timeouts and a
   // cold reassembly (~25s) would cache as a permanent miss.
   try { fetch(image, { mode: "no-cors" }); } catch (e) {}
 
   liveProgress(root, 10, "inscribing the coin metadata");
   const { inscribeMeta, inscribeRow } = await import("../../chain/feed.js");
-  const { sig: metaSig } = await inscribeMeta({ connection, wallet: st.sol.wallet, burner, json: JSON.stringify(meta) });
+  const metadata = JSON.stringify(meta);
+  const key = JSON.stringify([who, st.srcSig, options, metadata]);
+  if (st.pumpDraft?.key !== key) st.pumpDraft = { key };
+  const draft = st.pumpDraft;
+  if (!draft.metaSig) {
+    const { sig } = await inscribeMeta({ connection, wallet: st.sol.wallet, burner, json: metadata });
+    draft.metaSig = sig;
+  }
+  const { metaSig } = draft;
   try { fetch(metaUrl(metaSig), { mode: "no-cors" }); } catch (e) {}
 
   liveProgress(root, 35, "creating the coin on pump.fun");
-  const { launchOnPump } = await import("../../chain/launch/pumpfun.js");
   st.result = await launchOnPump({
     connection, wallet: st.sol.wallet, name: st.name, symbol: st.symbol,
-    uri: metaUrl(metaSig), devBuySol: st.devBuy,
+    uri: metaUrl(metaSig), terms, draft,
     onStep: (label) => liveProgress(root, Math.min(90, st.progress + 18), label),
   });
 
@@ -782,7 +881,8 @@ async function launchHood(root) {
   liveProgress(root, 20, "launching on pons");
   const out = await launchOnPons({
     signer: evmSigner(), name: st.name, symbol: st.symbol, logo, description,
-    socials: { twitter: st.xlink, website: viewLink },
+    socials: { twitter: st.launchOptions.twitter || "", telegram: "", discord: "", website: viewLink, farcaster: "" },
+    options: st.launchOptions,
     onStep: (label) => liveProgress(root, Math.min(85, st.progress + 20), label),
   });
   st.result = { mint: out.token, sig: out.txHash };
