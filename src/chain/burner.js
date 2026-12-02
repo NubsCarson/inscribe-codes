@@ -7,6 +7,7 @@
 // The signature is key material. Never log or transmit it.
 import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { contract, constants } from "@iqlabs-official/solana-sdk";
+import bs58 from "bs58";
 
 const DERIVE_MESSAGE =
   "IQ6900 code-in burner v1. Sign to unlock your inscription wallet. This costs nothing and never leaves your browser.";
@@ -138,17 +139,30 @@ async function sendRaw(connection, signed) {
 
 // Refund the burner's leftover to the wallet. Best-effort callers catch: an
 // inscription already on-chain must never surface a sweep hiccup as failure.
-export async function sweep(connection, burner, to) {
-  const balance = await connection.getBalance(burner.publicKey);
-  if (balance <= TX_FEE) return 0;
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-  const tx = new Transaction({ recentBlockhash: blockhash, feePayer: burner.publicKey }).add(
-    SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: to, lamports: balance - TX_FEE }),
+export async function sweep(connection, burner, to, {
+  retainLamports = 0, maxDebitLamports = Infinity, beforeSubmit,
+} = {}) {
+  if (!Number.isSafeInteger(retainLamports) || retainLamports < 0 ||
+      (maxDebitLamports !== Infinity && (!Number.isSafeInteger(maxDebitLamports) || maxDebitLamports < 0))) {
+    throw new Error("Invalid refund limits");
+  }
+  const balance = await connection.getBalance(burner.publicKey, "confirmed");
+  let debit = Math.min(balance - retainLamports, maxDebitLamports);
+  // If this refund leaves funds behind, keep the account rent-exempt.
+  if (debit < balance) debit = Math.min(debit, balance - RENT_MIN);
+  if (debit <= TX_FEE) return 0;
+  const validity = await connection.getLatestBlockhash("confirmed");
+  const amount = debit - TX_FEE;
+  const tx = new Transaction({ recentBlockhash: validity.blockhash, feePayer: burner.publicKey }).add(
+    SystemProgram.transfer({ fromPubkey: burner.publicKey, toPubkey: to, lamports: amount }),
   );
   tx.sign(burner);
+  const expectedSignature = bs58.encode(tx.signature);
+  if (beforeSubmit) await beforeSubmit({ ...validity, signature: expectedSignature });
   const sig = await sendRaw(connection, tx);
-  if (!(await confirmOrCheck(connection, sig, blockhash, lastValidBlockHeight))) {
+  if (sig !== expectedSignature) throw new Error("RPC returned a different refund signature");
+  if (!(await confirmOrCheck(connection, sig, validity.blockhash, validity.lastValidBlockHeight))) {
     throw new Error("refund transfer " + sig + " was not confirmed; check its status before retrying");
   }
-  return balance - TX_FEE;
+  return amount;
 }

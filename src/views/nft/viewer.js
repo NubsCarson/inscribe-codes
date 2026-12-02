@@ -92,7 +92,7 @@ function viewerHtml(a, info, listing, headerRight) {
         </div></div>
       <div class="nf-vsec"><div class="lab nf-vlab">Works without us</div>
         <div class="nf-vsteps"><div>01 the NFT stores the id of its details (M)</div><div>02 M names the image inscription (C); both are public Solana transactions</div><div>03 anyone with an RPC can read the image back</div></div></div>
-      <div class="nf-vbtns lab">
+      <div class="nf-vbtns lab" id="nv_asset_links">
         <a class="btn2" href="https://solscan.io/account/${esc(a.asset)}" target="_blank" rel="noopener">Solscan</a>
         ${a.C ? `<a class="btn2" href="${esc(explorerTx(a.C))}" target="_blank" rel="noopener">Image data</a>` : ""}
         ${a.M ? `<a class="btn2" href="${esc(explorerTx(a.M))}" target="_blank" rel="noopener">Details data</a>` : ""}
@@ -106,6 +106,9 @@ function viewerHtml(a, info, listing, headerRight) {
 
 // The chain proof and JSON open in their own dialogs.
 function wire(scope, a, readAsset) {
+  if (a.collection) import("./pack-links.js").then(({ appendPackLink }) =>
+    appendPackLink(scope.querySelector("#nv_asset_links"), { collection: a.collection, asset: a.asset, text: "Outfits" })
+  ).catch(() => {});
   const prove = scope.querySelector("#nv_prove");
   if (prove) prove.onclick = () => openProve(a.asset, readAsset);
   const json = scope.querySelector("#nv_json");

@@ -9,7 +9,7 @@ import { nftMarkets } from "../../services/markets.js";
 import { skeleton } from "../../ui/skeleton.js";
 import { connect as rpcConnect, explorerTx } from "../../chain/rpc.js";
 import { frame, statusOf, chainOf, coverOf, priceOf, segsHtml } from "./launchpad.js";
-import { session, addr, connectWallet, ensureBurner, paintWalletPill } from "./session.js";
+import { session, addr, ensureBurner, paintWalletPill } from "./session.js";
 
 const PAGE = 500;
 const MINT_OVERHEAD = "~0.0135 SOL"; // image + metadata inscription + asset rent, measured on mainnet
@@ -18,7 +18,9 @@ const st = { col: null, items: [], total: 0, hasRarity: false, filter: "all", mi
 
 export async function render(root, slug) {
   const body = frame(root, `<div class="win nf-win nf-colwin"><div class="wh"><span>Collection · ${esc(slug)}</span><a class="wh-right wh-x" href="?view=nft">← all collections</a></div><div class="nf-note">loading...</div></div>`);
-  paintWalletPill(root.querySelector("#nav_wallet"), () => paintMint(root));
+  let syncPackSetup = () => {};
+  const refreshWallet = () => { paintMint(root); syncPackSetup(); };
+  paintWalletPill(root.querySelector("#nav_wallet"), refreshWallet);
   let col;
   try { col = await nft.collection(slug); }
   catch (e) { body.querySelector(".nf-note").textContent = 'could not load "' + slug + '": ' + e.message; return; }
@@ -40,7 +42,8 @@ export async function render(root, slug) {
           <div class="cm" style="margin-top:6px">by ${esc(shortAddr(col.creator))} · ${col.maxSupply.toLocaleString("en-US")} items${col.symbol ? " · $" + esc(col.symbol) : ""}</div>
           <p class="nf-coldesc clamp" id="nc_desc">${esc(col.description || "")}</p>
           <button type="button" class="nf-descmore" id="nc_descmore" hidden>see more</button>
-          <div class="nf-collinks lab">
+          <div class="nf-collinks lab" id="nc_collection_links">
+            <span id="nc_pack_setup" hidden></span>
             <a class="btn2" href="https://solscan.io/account/${esc(col.collection)}" target="_blank" rel="noopener">Collection on chain</a>
             ${ch.unit === "SOL" && col.collection ? nftMarkets.map((m) =>
               `<a class="btn2" href="${esc(m.collection(col.collection))}" target="_blank" rel="noopener">${esc(m.label)}</a>`).join("") : ""}
@@ -79,6 +82,13 @@ export async function render(root, slug) {
   </div>
 </div>`;
 
+  import("./pack-links.js").then(({ appendPackLink, updatePackManager }) => {
+    appendPackLink(body.querySelector("#nc_collection_links"), { collection: col.collection }).catch(() => {});
+    syncPackSetup = () => {
+      updatePackManager(body.querySelector("#nc_pack_setup"), col, addr).catch(() => {});
+    };
+    syncPackSetup();
+  }).catch(() => {});
 
   const desc = body.querySelector("#nc_desc"), dmore = body.querySelector("#nc_descmore");
   if (desc.scrollHeight > desc.clientHeight + 2) {
@@ -191,7 +201,7 @@ async function paintMint(root) {
     ${resume && !st.error ? '<div class="cm" style="color:#8dffa0">An unfinished mint was found; only the missing steps are redone.</div>' : ""}
     <div class="cm"><div>One signature. You pay, you own it.</div><div>The NFT points at its image and details stored on chain.</div></div>`;
   const c = el.querySelector("#nc_connect");
-  if (c) c.onclick = () => connectWallet().then(() => { paintWalletPill(root.querySelector("#nav_wallet"), () => paintMint(root)); paintMint(root); }).catch((e) => alert(e.message));
+  if (c) c.onclick = () => root.querySelector("#nav_wallet .navconnect")?.click();
   const b = el.querySelector("#nc_mintbtn");
   if (b) b.onclick = () => runMint(root);
 }
